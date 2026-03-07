@@ -1,0 +1,34 @@
+{
+    "name": "@chennai-finance/api",
+    "version": "1.0.0",
+    "private": true,
+    "main": "dist/index.js",
+    "scripts": {
+        "dev": "ts-node-dev --respawn src/index.ts",
+        "build": "tsc",
+        "start": "node dist/index.js"
+    },
+    "dependencies": {
+        "@chennai-finance/database": "workspace:*",
+        "bcrypt": "latest",
+        "cors": "latest",
+        "dotenv": "latest",
+        "express": "latest",
+        "express-rate-limit": "^8.2.1",
+        "jsonwebtoken": "latest",
+        "pg": "^8.18.0",
+        "xlsx": "^0.18.5",
+        "zod": "^4.3.6"
+    },
+    "devDependencies": {
+        "@types/bcrypt": "latest",
+        "@types/cors": "latest",
+        "@types/express": "latest",
+        "@types/express-rate-limit": "^6.0.2",
+        "@types/jsonwebtoken": "latest",
+        "@types/node": "latest",
+        "ts-node-dev": "latest",
+        "tsx": "^4.21.0",
+        "typescript": "latest"
+    }
+}

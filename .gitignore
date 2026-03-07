@@ -1,0 +1,10 @@
+node_modules
+dist
+
+.turbo
+.next
+*.log
+packages/database/prisma/dev.db
+packages/database/prisma/dev.db-journal
+.expo
+web-build

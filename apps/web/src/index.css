@@ -1,0 +1,185 @@
+@import "ag-grid-community/styles/ag-grid.css";
+@import "ag-grid-community/styles/ag-theme-quartz.css";
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 260 20% 98%;
+    /* Slightly violet tinted grey */
+    --foreground: 222.2 84% 4.9%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 222.2 84% 4.9%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 222.2 84% 4.9%;
+
+    --primary: 262.1 83.3% 57.8%;
+    /* Violet 600 */
+    --primary-foreground: 210 40% 98%;
+
+    --secondary: 210 40% 96.1%;
+    --secondary-foreground: 222.2 47.4% 11.2%;
+
+    --muted: 210 40% 96.1%;
+    --muted-foreground: 215.4 16.3% 46.9%;
+
+    --accent: 210 40% 96.1%;
+    --accent-foreground: 222.2 47.4% 11.2%;
+
+    --destructive: 0 84.2% 60.2%;
+    --destructive-foreground: 210 40% 98%;
+
+    /* Stronger Borders for Visibility */
+    --border: 214.3 32% 80%;
+    /* Was 91.4% */
+    --input: 214.3 32% 80%;
+    --ring: 262.1 83.3% 57.8%;
+
+    --radius: 1rem;
+    /* 16px for softer modern look */
+
+    /* Custom Glass Shadows */
+    --shadow-glass: 0 8px 32px 0 rgba(76, 29, 149, 0.1);
+    --shadow-float: 0 20px 40px -10px rgba(76, 29, 149, 0.15);
+  }
+
+  .dark {
+    --background: 222.2 84% 4.9%;
+    --foreground: 210 40% 98%;
+
+    --card: 222.2 84% 4.9%;
+    --card-foreground: 210 40% 98%;
+
+    --popover: 222.2 84% 4.9%;
+    --popover-foreground: 210 40% 98%;
+
+    --primary: 210 40% 98%;
+    --primary-foreground: 222.2 47.4% 11.2%;
+
+    --secondary: 217.2 32.6% 17.5%;
+    --secondary-foreground: 210 40% 98%;
+
+    --muted: 217.2 32.6% 17.5%;
+    --muted-foreground: 215 20.2% 65.1%;
+
+    --accent: 217.2 32.6% 17.5%;
+    --accent-foreground: 210 40% 98%;
+
+    --destructive: 0 62.8% 30.6%;
+    --destructive-foreground: 210 40% 98%;
+
+    --border: 217.2 32.6% 17.5%;
+    --input: 217.2 32.6% 17.5%;
+    --ring: 212.7 26.8% 83.9%;
+  }
+}
+
+/* Glass Utility Classes */
+@keyframes breathing-gradient {
+  0% {
+    background-position: 0% 50%;
+  }
+
+  50% {
+    background-position: 100% 50%;
+  }
+
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.glass-card {
+  /* Gradient overlay for "pop" + slight violet tint at bottom right */
+  background: linear-gradient(135deg,
+      rgba(255, 255, 255, 0.8) 0%,
+      rgba(245, 243, 255, 0.6) 100%);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+
+  /* Multilayer border simulation for 3D glass edge */
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  border-top: 1px solid rgba(255, 255, 255, 0.8);
+  border-left: 1px solid rgba(255, 255, 255, 0.8);
+
+  box-shadow: var(--shadow-glass), inset 0 0 20px rgba(255, 255, 255, 0.5);
+
+  /* Interactive States */
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.glass-card:hover {
+  transform: translateY(-4px) scale(1.005);
+  background: linear-gradient(135deg,
+      rgba(255, 255, 255, 0.9) 0%,
+      rgba(237, 233, 254, 0.7) 100%);
+  box-shadow:
+    0 20px 40px -5px rgba(76, 29, 149, 0.2),
+    0 10px 20px -5px rgba(76, 29, 149, 0.1),
+    inset 0 0 20px rgba(255, 255, 255, 0.8);
+  border-color: rgba(255, 255, 255, 0.9);
+}
+
+.dark .glass-card {
+  background: rgba(30, 41, 59, 0.7);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.glass-panel {
+  background: rgba(255, 255, 255, 0.4);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+}
+
+.dark .glass-panel {
+  background: rgba(15, 23, 42, 0.4);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+/* AgGrid Theme Overrides for Modern Light */
+.ag-theme-quartz {
+  --ag-header-background-color: rgba(237, 233, 254, 0.5) !important;
+  /* Semi-transparent */
+  /* Violet 100 - Stronger visibility */
+  --ag-header-foreground-color: #4c1d95;
+  /* Violet 900 */
+  --ag-header-font-family: inherit;
+  --ag-font-family: inherit;
+  --ag-row-hover-color: rgba(245, 243, 255, 0.8);
+  --ag-selected-row-background-color: rgba(221, 214, 254, 0.6);
+  /* Violet 200 */
+  --ag-borders: solid 1px rgba(226, 232, 240, 0.8);
+  --ag-header-column-separator-display: block;
+  --ag-header-column-separator-color: #cbd5e1;
+  backdrop-filter: blur(4px);
+  background: transparent !important;
+}
+
+/* Force header style if variable fails */
+.ag-theme-quartz .ag-header {
+  background-color: rgba(237, 233, 254, 0.5) !important;
+  backdrop-filter: blur(8px);
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+    background-image:
+      radial-gradient(at 0% 0%, rgba(109, 40, 217, 0.2) 0px, transparent 50%),
+      radial-gradient(at 100% 0%, rgba(59, 130, 246, 0.15) 0px, transparent 50%),
+      radial-gradient(at 100% 100%, rgba(236, 72, 153, 0.15) 0px, transparent 50%),
+      radial-gradient(at 0% 100%, rgba(139, 92, 246, 0.15) 0px, transparent 50%);
+    background-size: 140% 140%;
+    animation: breathing-gradient 15s ease infinite;
+    background-attachment: fixed;
+  }
+}
