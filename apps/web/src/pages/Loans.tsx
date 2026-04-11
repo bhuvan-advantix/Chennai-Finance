@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from "react"
+import { useGridFilter } from 'ag-grid-react'
 import axios from "axios"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -19,14 +20,87 @@ import { API_URL } from "@/lib/config"
 
 type ProductType = 'DAILY' | 'MONTHLY' | 'RENTAL' | 'CHITFUND' | 'INTEREST_ONLY'
 
+// ─── Custom Select Filter — AG-Grid v35 React API ───────────────────────────
+// v35 uses props.onModelChange + useGridFilter() instead of forwardRef
+const SelectFilter = (props: any) => {
+    const { model, onModelChange, colDef, api } = props;
+    const selected: string = model?.value ?? ''
+
+    const setSelected = (val: string) => {
+        onModelChange(val ? { value: val } : null)
+        
+        // Wait a tick for AG-Grid to process the model before destroying the popup UI
+        setTimeout(() => {
+            if (typeof props.hidePopup === 'function') {
+                props.hidePopup();
+            } else if (api && typeof api.hidePopupMenu === 'function') {
+                api.hidePopupMenu();
+            }
+        }, 50)
+    }
+
+    const doesFilterPass = useCallback(({ node }: any) => {
+        if (!selected) return true
+        const raw = node.data?.[colDef?.field] ?? ''
+        return String(raw) === selected
+    }, [selected, colDef])
+
+    useGridFilter({ doesFilterPass })
+
+    // AG-Grid puts filterParams inside colDef
+    const values: string[] = colDef?.filterParams?.values || props.values || []
+
+    return (
+        <div style={{ minWidth: 160, padding: '4px 0', userSelect: 'none' }}>
+            {/* "All" option */}
+            <div
+                onMouseDown={() => setSelected('')}
+                style={{
+                    padding: '8px 14px',
+                    cursor: 'pointer',
+                    fontSize: 13,
+                    fontWeight: selected === '' ? 700 : 400,
+                    color:      selected === '' ? '#4f46e5' : '#374151',
+                    background: selected === '' ? '#eef2ff' : 'transparent',
+                    borderBottom: '1px solid #e5e7eb',
+                }}
+            >
+                — All —
+            </div>
+            {values.map((v: string) => (
+                <div
+                    key={v}
+                    onMouseDown={() => setSelected(v)}
+                    style={{
+                        padding:    '8px 14px',
+                        cursor:     'pointer',
+                        fontSize:   13,
+                        fontWeight: selected === v ? 700 : 400,
+                        color:      selected === v ? '#4f46e5' : '#374151',
+                        background: selected === v ? '#eef2ff' : 'transparent',
+                    }}
+                    onMouseEnter={e => { if (selected !== v) (e.currentTarget as HTMLElement).style.background = '#f3f4f6' }}
+                    onMouseLeave={e => { if (selected !== v) (e.currentTarget as HTMLElement).style.background = 'transparent' }}
+                >
+                    {v}
+                </div>
+            ))}
+        </div>
+    )
+}
+// ────────────────────────────────────────────────────────────────────────────
+
 export default function Loans() {
     const [loans, setLoans] = useState<any[]>([])
     const [customers, setCustomers] = useState<any[]>([])
+    const [collectionMonths, setCollectionMonths] = useState<any[]>([])
     const [isDialogOpen, setIsDialogOpen] = useState(false)
     const [creating, setCreating] = useState(false)
 
     // Filter State
     const [typeFilter, setTypeFilter] = useState<'ALL' | 'LOANS' | ProductType>('ALL')
+    const [monthFilter, setMonthFilter] = useState<string>('')
+    const [manualCategory, setManualCategory] = useState<string>('')
 
     // Common form state
     const [loanType, setLoanType] = useState<ProductType>('DAILY')
@@ -63,17 +137,42 @@ export default function Loans() {
 
     useEffect(() => {
         fetchData()
+        fetchCollectionMonths()
     }, [])
+
+    // Re-fetch loans when month filter changes
+    useEffect(() => {
+        fetchLoans()
+    }, [monthFilter])
+
+    const fetchCollectionMonths = async () => {
+        try {
+            const config = { headers: { Authorization: `Bearer ${token}` } }
+            const res = await axios.get(`${API_URL}/collections/months`, config)
+            setCollectionMonths(res.data || [])
+        } catch (e) {
+            console.error('Failed to fetch collection months', e)
+        }
+    }
+
+    const fetchLoans = useCallback(async () => {
+        try {
+            const config = { headers: { Authorization: `Bearer ${token}` } }
+            const url = monthFilter
+                ? `${API_URL}/loans?limit=2000&month=${monthFilter}`
+                : `${API_URL}/loans?limit=2000`
+            const loansRes = await axios.get(url, config)
+            const loansData = loansRes.data.data || loansRes.data || []
+            setLoans(loansData)
+        } catch (e) {
+            console.error(e)
+        }
+    }, [token, monthFilter])
 
     const fetchData = async () => {
         try {
             const config = { headers: { Authorization: `Bearer ${token}` } }
-            const [loansRes, custRes] = await Promise.all([
-                axios.get(`${API_URL}/loans?limit=1000`, config),
-                axios.get(`${API_URL}/customers?limit=1000`, config)
-            ])
-            const loansData = loansRes.data.data || loansRes.data || []
-            setLoans(loansData)
+            const custRes = await axios.get(`${API_URL}/customers?limit=1000`, config)
             setCustomers(custRes.data.data || custRes.data || [])
             if ((custRes.data.data || custRes.data)?.length > 0) {
                 setSelectedCustomer((custRes.data.data || custRes.data)[0].id)
@@ -102,6 +201,7 @@ export default function Loans() {
         setStartDate(new Date().toISOString().split('T')[0])
         setCollectionStartDate("")
         setFollowUpDays("")
+        setManualCategory("")
     }
 
     const handleCreate = async (e: React.FormEvent) => {
@@ -162,7 +262,6 @@ export default function Loans() {
         }
     }
 
-    // Inline edit handler for both EMI and Status
     const onCellValueChanged = useCallback(async (event: CellValueChangedEvent) => {
         const field = event.colDef.field
         if (field === "editableEmi" || field === "status" || field === "loanCategory" || field === "collectionStartDate" || field === "followUpDays") {
@@ -183,14 +282,14 @@ export default function Loans() {
                 }
 
                 await axios.put(`${API_URL}/loans/${event.data.id}`, updateData, config)
-                fetchData()
+                fetchLoans()
             } catch (e) {
                 console.error(e)
                 alert("Failed to update loan")
-                fetchData()
+                fetchLoans()
             }
         }
-    }, [token])
+    }, [token, fetchLoans])
 
     const fmt2 = (val: number) => Number(val).toFixed(2)
 
@@ -225,21 +324,54 @@ export default function Loans() {
         return Number(amount) >= 500000 ? 'II' : 'I'
     }
 
-    // Filter and format data
+    // Junk-name guard: never show GRAND TOTAL rows imported from Excel
+    const JUNK_PATTERNS = ['GRAND TOTAL', 'GRAND', 'TOTAL']
+    const isJunkName = (name: string | undefined) => {
+        if (!name) return false
+        const u = name.trim().toUpperCase()
+        return JUNK_PATTERNS.some(p => u === p || u.startsWith(p + ' ') || u.startsWith(p + '-'))
+    }
+
+    // Filter and format data (month filtering is done server-side via API)
     const filteredLoans = loans.filter(l => {
+        // Always remove GRAND TOTAL / junk rows
+        if (isJunkName(l.customer?.name)) return false
+
         if (typeFilter === 'LOANS') {
             if (!['I', 'II', 'III'].includes(l.loanCategory || '')) return false
         } else if (typeFilter !== 'ALL' && l.loanType !== typeFilter) {
             return false
         }
 
-        const searchLower = search.toLowerCase()
+        const searchLower = search.toLowerCase().trim()
+        if (!searchLower) return true
+
+        // Helpers: formatted date strings for matching
+        const dateObj  = l.startDate ? new Date(l.startDate) : null
+        const isoDate  = dateObj ? dateObj.toISOString().slice(0, 10) : ''      // 2026-01-21
+        const inDate   = dateObj ? dateObj.toLocaleDateString('en-IN') : ''     // 21/1/2026
+        const monthStr = dateObj ? dateObj.toLocaleString('en-IN', { month: 'long', year: 'numeric' }).toLowerCase() : ''
+
         return (
             l.customer?.name.toLowerCase().includes(searchLower) ||
-            l.accountCode?.toLowerCase().includes(searchLower) ||
-            l.id.includes(search)
+            (l.accountCode || '').toLowerCase().includes(searchLower) ||
+            l.id.includes(searchLower) ||
+            isoDate.includes(searchLower) ||
+            inDate.includes(searchLower) ||
+            monthStr.includes(searchLower)
         )
     })
+
+    // Summary stats for the selected period
+    const grandTotalPrincipal  = filteredLoans.reduce((s, l) => s + Number(l.principal || 0), 0)
+    const grandTotalBalance    = filteredLoans.reduce((s, l) => s + Number(l.balance   || 0), 0)
+    const selectedMonthMeta    = collectionMonths.find(m => m.month === monthFilter)
+    const selectedMonthLabel   = monthFilter
+        ? new Date(Number(monthFilter.split('-')[0]), Number(monthFilter.split('-')[1]) - 1, 1)
+            .toLocaleString('en-IN', { month: 'long', year: 'numeric' })
+        : 'All Months'
+    // Use API-provided collection total when a month is selected, else sum from loans
+    const collectionTotal = selectedMonthMeta?.totalAmount ?? null
 
     const gridData = filteredLoans.map((l, idx) => ({
         ...l,
@@ -267,113 +399,143 @@ export default function Loans() {
     }
 
     const colDefs: ColDef[] = [
-        { field: "sno", headerName: "S.No", width: 70 },
-        { field: "accountCode", headerName: "AID", width: 130, cellStyle: { fontWeight: 'bold', color: '#6366f1' } },
-        { field: "displayName", headerName: "Customer", flex: 1, filter: true },
-        { field: "customerReference", headerName: "Description", flex: 1 },
+        {
+            field: "sno", headerName: "S.No", width: 70,
+            filter: false, sortable: true,
+        },
+        {
+            field: "accountCode", headerName: "AID", width: 90,
+            filter: 'agTextColumnFilter',
+            cellStyle: { fontWeight: 'bold', color: '#6366f1' },
+        },
+        {
+            field: "displayName", headerName: "Customer", flex: 1,
+            filter: 'agTextColumnFilter',
+            filterParams: { filterOptions: ['contains', 'startsWith', 'equals'], maxNumConditions: 1 },
+        },
+        {
+            field: "customerReference", headerName: "Description", flex: 1,
+            filter: 'agTextColumnFilter',
+        },
         {
             field: "loanType",
             headerName: "Type",
-            width: 110,
+            width: 115,
+            filter: SelectFilter,
+            filterParams: { values: ['DAILY', 'MONTHLY', 'INTEREST_ONLY', 'RENTAL', 'CHITFUND'] },
             cellRenderer: (p: any) => (
                 <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border ${typeColors[p.value] || 'bg-gray-100'}`}>
                     {p.value}
                 </span>
-            )
+            ),
         },
         {
             field: "loanCategory",
             headerName: "Cat.",
-            width: 80,
+            width: 85,
             editable: true,
+            filter: SelectFilter,
+            filterParams: { values: ['I', 'II', 'III', 'R', 'C'] },
             cellEditor: 'agSelectCellEditor',
             cellEditorParams: { values: ['I', 'II', 'III', 'R', 'C'] },
             cellRenderer: (p: any) => (
                 <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold border ${categoryColors[p.value] || 'bg-gray-100'}`}>
                     {p.value || '-'}
                 </span>
-            )
+            ),
         },
         {
             field: "startDate",
             headerName: "Issue Date",
-            width: 110,
-            valueFormatter: (p: any) => p.value ? new Date(p.value).toLocaleDateString('en-IN') : '-'
+            width: 115,
+            filter: 'agDateColumnFilter',
+            filterParams: { filterOptions: ['equals', 'lessThan', 'greaterThan', 'inRange'], maxNumConditions: 1 },
+            valueFormatter: (p: any) => p.value ? new Date(p.value).toLocaleDateString('en-IN') : '-',
         },
         {
             field: "endDate",
             headerName: "Closing Date",
-            width: 110,
-            valueFormatter: (p: any) => p.value ? new Date(p.value).toLocaleDateString('en-IN') : '-'
+            width: 115,
+            filter: 'agDateColumnFilter',
+            filterParams: { filterOptions: ['equals', 'lessThan', 'greaterThan', 'inRange'], maxNumConditions: 1 },
+            valueFormatter: (p: any) => p.value ? new Date(p.value).toLocaleDateString('en-IN') : '-',
         },
         {
             field: "collectionStartDate",
             headerName: "Coll. Day",
             width: 90,
             editable: true,
+            filter: 'agNumberColumnFilter',
             cellEditor: 'agNumberCellEditor',
             cellStyle: { backgroundColor: '#ecfdf5', color: '#047857' },
-            valueFormatter: (p: any) => p.value ? `Day ${p.value}` : '-'
+            valueFormatter: (p: any) => p.value ? `Day ${p.value}` : '-',
         },
         {
             field: "followUpDays",
             headerName: "F/U Days",
             width: 90,
             editable: true,
+            filter: 'agNumberColumnFilter',
             cellEditor: 'agNumberCellEditor',
             cellStyle: { backgroundColor: '#fef3c7', color: '#92400e' },
-            valueFormatter: (p: any) => p.value ? `${p.value}d` : '-'
+            valueFormatter: (p: any) => p.value ? `${p.value}d` : '-',
         },
         {
             field: "principal",
             headerName: "Principal",
-            width: 100,
-            valueFormatter: (p: any) => `₹${Number(p.value).toFixed(2)}`
+            width: 130,
+            filter: 'agNumberColumnFilter',
+            filterParams: { filterOptions: ['equals', 'lessThan', 'greaterThan', 'inRange'], maxNumConditions: 1 },
+            valueFormatter: (p: any) => `₹${Number(p.value).toFixed(2)}`,
         },
         {
             field: "interestAmount",
             headerName: "Interest",
-            width: 100,
-            valueFormatter: (p: any) => `₹${Number(p.value).toFixed(2)}`
+            width: 120,
+            filter: 'agNumberColumnFilter',
+            valueFormatter: (p: any) => `₹${Number(p.value).toFixed(2)}`,
         },
         {
             field: "editableEmi",
             headerName: "EMI",
-            width: 110,
+            width: 120,
             editable: true,
+            filter: 'agNumberColumnFilter',
             cellEditor: 'agNumberCellEditor',
             valueFormatter: (p: any) => `₹${Number(p.value).toFixed(2)}`,
-            cellStyle: { backgroundColor: '#fef3c7', fontWeight: 'bold', color: '#b45309' }
+            cellStyle: { backgroundColor: '#fef3c7', fontWeight: 'bold', color: '#b45309' },
         },
         {
             field: "balance",
             headerName: "Balance",
-            width: 110,
-            valueFormatter: (p: any) => `₹${Number(p.value).toFixed(2)}`
+            width: 130,
+            filter: 'agNumberColumnFilter',
+            filterParams: { filterOptions: ['equals', 'lessThan', 'greaterThan', 'inRange'], maxNumConditions: 1 },
+            valueFormatter: (p: any) => `₹${Number(p.value).toFixed(2)}`,
         },
         {
             field: "status",
             headerName: "Status",
-            width: 110,
+            width: 115,
             editable: true,
+            filter: SelectFilter,
+            filterParams: { values: ['ACTIVE', 'CLOSED', 'INACTIVE', 'OVERDUE'] },
             cellEditor: 'agSelectCellEditor',
-            cellEditorParams: {
-                values: ['ACTIVE', 'CLOSED', 'INACTIVE', 'OVERDUE']
-            },
+            cellEditorParams: { values: ['ACTIVE', 'CLOSED', 'INACTIVE', 'OVERDUE'] },
             cellRenderer: (p: any) => {
                 const colors: any = {
-                    'ACTIVE': 'bg-green-100 text-green-700 border-green-200',
-                    'CLOSED': 'bg-slate-100 text-slate-700 border-slate-200',
+                    'ACTIVE':   'bg-green-100 text-green-700 border-green-200',
+                    'CLOSED':   'bg-slate-100 text-slate-700 border-slate-200',
                     'INACTIVE': 'bg-amber-100 text-amber-700 border-amber-200',
-                    'OVERDUE': 'bg-red-100 text-red-700 border-red-200'
+                    'OVERDUE':  'bg-red-100 text-red-700 border-red-200',
                 }
                 return (
                     <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border ${colors[p.value] || 'bg-gray-100'}`}>
                         {p.value}
                     </span>
                 )
-            }
-        }
+            },
+        },
     ]
 
     // Product type selector buttons
@@ -692,9 +854,31 @@ export default function Loans() {
                 </Dialog>
             </div>
 
+            <style>{`
+                .ag-theme-quartz .ag-cell { 
+                    border-right: 1px solid #cbd5e1 !important; 
+                }
+                .ag-theme-quartz .ag-row { 
+                    border-bottom: 1px solid #94a3b8 !important; 
+                }
+                .ag-theme-quartz .ag-header-cell { 
+                    border-right: 1px solid #cbd5e1 !important; 
+                }
+                .ag-theme-quartz .ag-header { 
+                    border-bottom: 2px solid #64748b !important; 
+                }
+                .ag-theme-quartz .ag-row-even { 
+                    background-color: #f8fafc !important; 
+                }
+                .ag-theme-quartz .ag-row:hover { 
+                    background-color: #e2e8f0 !important; 
+                }
+            `}</style>
+
             <Card>
-                <CardHeader>
-                    <div className="flex items-center justify-between">
+                <CardHeader className="pb-3">
+                    {/* Toolbar Row */}
+                    <div className="flex items-center justify-between flex-wrap gap-3">
                         <div className="flex items-center gap-4">
                             <CardTitle>All Loans</CardTitle>
                             <Tabs value={typeFilter} onValueChange={(v) => setTypeFilter(v as any)}>
@@ -706,9 +890,59 @@ export default function Loans() {
                                 </TabsList>
                             </Tabs>
                         </div>
-                        <div className="relative w-72">
-                            <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
-                            <Input placeholder="Search customer..." className="pl-8" value={search} onChange={e => setSearch(e.target.value)} />
+                        <div className="flex items-center gap-2">
+                            {/* Month Filter Dropdown — based on actual collection months */}
+                            <select
+                                className="h-9 rounded-md border border-input bg-background px-3 py-1 text-sm font-medium shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-400 min-w-[180px]"
+                                value={monthFilter}
+                                onChange={e => setMonthFilter(e.target.value)}
+                            >
+                                <option value="">All Months</option>
+                                {collectionMonths.map(m => {
+                                    const [yr, mn] = m.month.split('-')
+                                    const label = new Date(Number(yr), Number(mn) - 1, 1)
+                                        .toLocaleString('en-IN', { month: 'long', year: 'numeric' })
+                                    return (
+                                        <option key={m.month} value={m.month}>
+                                            {label} ({m.loanCount} loans)
+                                        </option>
+                                    )
+                                })}
+                            </select>
+                            {/* Search */}
+                            <div className="relative w-60">
+                                <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
+                                <Input placeholder="Search name, date, account..." className="pl-8" value={search} onChange={e => setSearch(e.target.value)} />
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Grand Total Summary Bar */}
+                    <div className="mt-3 flex flex-wrap items-center gap-4 rounded-xl border border-indigo-200 bg-gradient-to-r from-indigo-50 to-violet-50 px-5 py-3">
+                        <div className="flex items-center gap-2">
+                            <span className="text-xs font-semibold uppercase tracking-widest text-indigo-400">Period</span>
+                            <span className="text-sm font-bold text-indigo-800">{selectedMonthLabel}</span>
+                        </div>
+                        <div className="h-5 w-px bg-indigo-200" />
+                        <div className="flex items-center gap-2">
+                            <span className="text-xs font-semibold uppercase tracking-widest text-indigo-400">Loans</span>
+                            <span className="text-sm font-bold text-indigo-800">{filteredLoans.length}</span>
+                        </div>
+                        <div className="h-5 w-px bg-indigo-200" />
+                        <div className="flex items-center gap-2">
+                            <span className="text-xs font-semibold uppercase tracking-widest text-indigo-400">Total Principal</span>
+                            <span className="text-base font-extrabold text-emerald-700">
+                                ₹{grandTotalPrincipal.toLocaleString('en-IN', { maximumFractionDigits: 2 })}
+                            </span>
+                        </div>
+                        <div className="h-5 w-px bg-indigo-200" />
+                        <div className="flex items-center gap-2">
+                            <span className="text-xs font-semibold uppercase tracking-widest text-indigo-400">Collections Total</span>
+                            <span className="text-base font-extrabold text-violet-700">
+                                {collectionTotal !== null
+                                    ? `₹${Number(collectionTotal).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`
+                                    : '—'}
+                            </span>
                         </div>
                     </div>
                 </CardHeader>
@@ -720,6 +954,14 @@ export default function Loans() {
                             pagination={true}
                             paginationPageSize={50}
                             onCellValueChanged={onCellValueChanged}
+                            defaultColDef={{
+                                filter: true,
+                                sortable: true,
+                                resizable: true,
+                                minWidth: 100,
+                            }}
+                            rowHeight={48}
+                            headerHeight={50}
                         />
                     </div>
                 </CardContent>

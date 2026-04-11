@@ -201,6 +201,51 @@ router.post('/sync', authMiddleware, async (req: AuthRequest, res: Response): Pr
     res.json({ synced: results.length, collections: results });
 });
 
+// GET /api/v1/collections/months - All months with loans OR collections (for dropdown)
+router.get('/months', authMiddleware, async (req: AuthRequest, res: Response): Promise<void> => {
+    // 1. Collection months
+    const allCollections = await prisma.collection.findMany({
+        select: { collectedAt: true, amount: true, loanId: true },
+    });
+    const monthMap: Record<string, { collectionCount: number; totalAmount: number; loanIds: Set<string> }> = {};
+    for (const c of allCollections) {
+        const d = new Date(c.collectedAt);
+        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+        if (!monthMap[key]) monthMap[key] = { collectionCount: 0, totalAmount: 0, loanIds: new Set() };
+        monthMap[key].collectionCount++;
+        monthMap[key].totalAmount += Number(c.amount);
+        monthMap[key].loanIds.add(c.loanId);
+    }
+
+    // 2. Loan issue date months (to catch months like Jan 2026 that have loans but no collections)
+    const allLoans = await prisma.loan.findMany({
+        select: { startDate: true, id: true, principal: true }
+    });
+    const issueMonthMap: Record<string, { loanCount: number; principalTotal: number }> = {};
+    for (const l of allLoans) {
+        if (!l.startDate) continue;
+        const d = new Date(l.startDate);
+        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+        if (!issueMonthMap[key]) issueMonthMap[key] = { loanCount: 0, principalTotal: 0 };
+        issueMonthMap[key].loanCount++;
+        issueMonthMap[key].principalTotal += Number(l.principal || 0);
+    }
+
+    // 3. Merge — union of all months from collections + loan issue dates
+    const allMonths = new Set([...Object.keys(monthMap), ...Object.keys(issueMonthMap)]);
+
+    const result = Array.from(allMonths).map(month => ({
+        month,
+        collectionCount: monthMap[month]?.collectionCount ?? 0,
+        totalAmount:     monthMap[month]?.totalAmount ?? 0,
+        loanCount:       Math.max(monthMap[month]?.loanIds.size ?? 0, issueMonthMap[month]?.loanCount ?? 0),
+        principalTotal:  issueMonthMap[month]?.principalTotal ?? 0,
+        hasCollections:  !!monthMap[month],
+    })).sort((a, b) => b.month.localeCompare(a.month)); // newest first
+
+    res.json(result);
+});
+
 // GET /api/v1/collections - List collections
 router.get('/', authMiddleware, async (req: AuthRequest, res: Response): Promise<void> => {
     const { loanId, date, agentId, cycle } = req.query;

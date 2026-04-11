@@ -61,7 +61,7 @@ function calculateEndDate(startDate: Date, tenureDays?: number, tenureMonths?: n
 
 // GET /api/v1/loans - List loans
 router.get('/', authMiddleware, async (req: AuthRequest, res: Response): Promise<void> => {
-    const { customerId, status, page = '1', limit = '20' } = req.query;
+    const { customerId, status, page = '1', limit = '20', collectionMonth, month } = req.query;
     const skip = (parseInt(page as string) - 1) * parseInt(limit as string);
 
     const where: Prisma.LoanWhereInput = {};
@@ -72,6 +72,20 @@ router.get('/', authMiddleware, async (req: AuthRequest, res: Response): Promise
             where.status = { in: statuses as any };
         } else {
             where.status = status as any;
+        }
+    }
+
+    // 'month' param  (YYYY-MM): match loans issued in that month OR with collections in that month
+    const activeMonth = (month || collectionMonth) as string | undefined;
+    if (activeMonth) {
+        const [year, mon] = activeMonth.split('-').map(Number);
+        if (year && mon) {
+            const start = new Date(year, mon - 1, 1);
+            const end   = new Date(year, mon, 1);
+            where.OR = [
+                { startDate: { gte: start, lt: end } },
+                { collections: { some: { collectedAt: { gte: start, lt: end } } } }
+            ];
         }
     }
 

@@ -13,7 +13,16 @@
       "backgroundColor": "#ffffff"
     },
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.chennaifinance.mobile",
+      "infoPlist": {
+        "NSLocalNetworkUsageDescription": "This app uses local network access for development",
+        "NSBonjourServiceTypes": [
+          "_http._tcp",
+          "_http._tcp"
+        ],
+        "ITSAppUsesNonExemptEncryption": false
+      }
     },
     "android": {
       "package": "com.chennaifinance.mobile",

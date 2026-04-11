@@ -15,6 +15,7 @@ dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
 
 const app = express();
+app.set('trust proxy', 1); // Fixes rate limit "ERR_ERL_UNEXPECTED_X_FORWARDED_FOR" behind reverse proxies
 const prisma = new PrismaClient();
 const port = process.env.PORT || 4000;
 
