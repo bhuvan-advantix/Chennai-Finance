@@ -21,8 +21,8 @@ export const DataGrid = ({ rowData, colDefs, height = "500px" }: DataGridProps) 
                 rowData={rowData}
                 columnDefs={colDefs}
                 pagination={true}
-                paginationPageSize={10}
-                paginationPageSizeSelector={[10, 20, 50]}
+                paginationPageSize={100}
+                paginationPageSizeSelector={[100, 200, 500]}
             />
         </div>
     );

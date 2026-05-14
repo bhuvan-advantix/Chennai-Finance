@@ -6,6 +6,7 @@ import Loans from "@/pages/Loans"
 import Collections from "@/pages/Collections"
 import Reports from "@/pages/Reports"
 import Agents from "@/pages/Agents"
+import RecycleBin from "@/pages/RecycleBin"
 import Layout from "@/components/Layout"
 
 function App() {
@@ -20,9 +21,12 @@ function App() {
           <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/customers" element={<Customers />} />
           <Route path="/loans" element={<Loans />} />
+          <Route path="/loans/active" element={<Loans initialStatusFilter="ACTIVE" />} />
+          <Route path="/loans/closed" element={<Loans initialStatusFilter="CLOSED" />} />
           <Route path="/collections" element={<Collections />} />
           <Route path="/agents" element={<Agents />} />
           <Route path="/reports" element={<Reports />} />
+          <Route path="/recycle-bin" element={<RecycleBin />} />
         </Route>
 
         <Route path="*" element={<Navigate to="/" replace />} />

@@ -1,0 +1,42 @@
+{
+  "2025-10": {
+    "principal": 90050000,
+    "count": 44,
+    "totalCollected": 7803600
+  },
+  "2025-11": {
+    "principal": 85450000,
+    "count": 38,
+    "totalCollected": 6923300
+  },
+  "2025-12": {
+    "principal": 77160000,
+    "count": 34,
+    "totalCollected": 5364000
+  },
+  "2026-01": {
+    "principal": 88160000,
+    "count": 39,
+    "totalCollected": 5847550
+  },
+  "2026-02": {
+    "principal": 90660000,
+    "count": 37,
+    "totalCollected": 6741050
+  },
+  "2026-03": {
+    "principal": 97160000,
+    "count": 38,
+    "totalCollected": 8624750
+  },
+  "2026-04": {
+    "principal": 91160000,
+    "count": 36,
+    "totalCollected": 5818300
+  },
+  "ALL": {
+    "principal": 91160000,
+    "count": 36,
+    "totalCollected": 5818300
+  }
+}

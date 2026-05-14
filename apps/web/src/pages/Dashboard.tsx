@@ -9,6 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Button } from "@/components/ui/button"
 
 import { API_URL } from "@/lib/config"
+import { displayCustomerName } from "@/lib/displayCustomerName"
 
 export default function Dashboard() {
     const [stats, setStats] = useState({
@@ -248,7 +249,7 @@ export default function Dashboard() {
                 .map((l: any) => ({
                     id: l.id,
                     accountCode: l.accountCode,
-                    name: l.customer?.name || 'Unknown',
+                    name: displayCustomerName(l.customer?.name) || 'Unknown',
                     amount: Number(l.balance),
                     // Use endDate for overdue calculation logic
                     daysOverdue: Math.floor((new Date().getTime() - new Date(l.endDate || l.updatedAt).getTime()) / (1000 * 3600 * 24))

@@ -1,6 +1,7 @@
 {
     "cli": {
-        "version": ">= 3.10.0"
+        "version": ">= 3.10.0",
+        "appVersionSource": "remote"
     },
     "build": {
         "development": {
@@ -11,9 +12,19 @@
             "distribution": "internal",
             "android": {
                 "buildType": "apk"
-            },
+            }
+        },
+        "preview-simulator": {
+            "distribution": "internal",
             "ios": {
                 "simulator": true
+            }
+        },
+        "ios-preview": {
+            "distribution": "internal",
+            "ios": {
+                "simulator": false,
+                "buildConfiguration": "Release"
             }
         },
         "production": {

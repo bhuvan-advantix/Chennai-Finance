@@ -1,15 +1,18 @@
 import { useState } from "react"
 import { Outlet, Navigate, Link, useLocation } from "react-router-dom"
-import { Wallet, Users, CalendarDays, LogOut, FileText, UserCog, LayoutDashboard } from "lucide-react"
+import { Wallet, Users, CalendarDays, LogOut, FileText, UserCog, LayoutDashboard, Trash2, CheckCircle2, Archive } from "lucide-react"
 import { Button } from "@/components/ui/button"
 
 const sidebarItems = [
     { icon: LayoutDashboard, label: "Dashboard", href: "/dashboard" },
     { icon: Wallet, label: "Loans", href: "/loans" },
+    { icon: CheckCircle2, label: "Active Loans", href: "/loans/active" },
+    { icon: Archive, label: "Closed Loans", href: "/loans/closed" },
     { icon: Users, label: "Customers", href: "/customers" },
     { icon: CalendarDays, label: "Collections", href: "/collections" },
     { icon: UserCog, label: "Agents", href: "/agents" },
     { icon: FileText, label: "Reports", href: "/reports" },
+    { icon: Trash2, label: "Recycle Bin", href: "/recycle-bin" },
 ]
 
 function SidebarItem({ to, icon: Icon, label, active }: any) {
@@ -57,7 +60,7 @@ export default function Layout() {
                                     to={item.href}
                                     icon={item.icon}
                                     label={item.label}
-                                    active={location.pathname === item.href || (item.href !== "/" && location.pathname.startsWith(item.href))}
+                                    active={location.pathname === item.href || (item.href !== "/loans" && item.href !== "/" && location.pathname.startsWith(item.href))}
                                 />
                             ))}
                         </nav>

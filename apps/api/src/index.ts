@@ -7,6 +7,7 @@ import authRoutes from './routes/auth';
 import customerRoutes from './routes/customers';
 import loanRoutes from './routes/loans';
 import collectionRoutes from './routes/collections';
+import auditLogRoutes from './routes/auditlog';
 import path from 'path';
 
 // Load env: Docker container uses /app/.env, local dev uses ../../.env
@@ -21,6 +22,12 @@ const port = process.env.PORT || 4000;
 
 app.use(cors());
 app.use(express.json());
+
+// Request logging
+app.use((req, res, next) => {
+    console.log(`[${new Date().toISOString()}] ${req.method} ${req.url}`);
+    next();
+});
 
 // Rate Limiting
 const limiter = rateLimit({
@@ -42,6 +49,7 @@ app.use('/api/v1/auth', authRoutes);
 app.use('/api/v1/customers', customerRoutes);
 app.use('/api/v1/loans', loanRoutes);
 app.use('/api/v1/collections', collectionRoutes);
+app.use('/api/v1/audit-log', auditLogRoutes);
 
 app.listen(port, () => {
     console.log(`🚀 Server ready at: http://localhost:${port}`);

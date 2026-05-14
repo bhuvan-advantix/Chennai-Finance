@@ -1,0 +1,29 @@
+# ── Stage 1: Build the Expo mobile web app from source ──────────────────────
+FROM node:20-alpine AS builder
+
+WORKDIR /app
+
+# Install corepack + pnpm
+RUN corepack enable && corepack prepare pnpm@9.0.0 --activate
+
+# Copy workspace manifests first (for cache efficiency)
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY packages/ packages/
+
+# Copy the full mobile app source
+COPY apps/mobile/ apps/mobile/
+
+# Install only the mobile workspace dependencies
+RUN pnpm install --filter mobile --filter '@chennai-finance/database' --no-frozen-lockfile
+
+# Export the mobile app as a static web bundle
+RUN cd apps/mobile && npx expo export -p web --output-dir /app/dist-web --clear
+
+# ── Stage 2: Serve with nginx ─────────────────────────────────────────────────
+FROM nginx:alpine
+
+COPY --from=builder /app/dist-web /usr/share/nginx/html
+COPY apps/mobile/nginx-web.conf /etc/nginx/conf.d/default.conf
+
+EXPOSE 80
+CMD ["nginx", "-g", "daemon off;"]

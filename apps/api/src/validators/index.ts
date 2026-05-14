@@ -46,7 +46,7 @@ export const CreateLoanSchema = z.object({
 // --- Collection Schemas ---
 export const CreateCollectionSchema = z.object({
     loanId: z.string().min(1, "Loan ID is required"),
-    amount: z.number().positive("Amount must be positive"),
+    amount: z.coerce.number().nonnegative("Amount cannot be negative"),
     cycle: CycleEnum.default('MORNING'),
     paymentType: PaymentTypeEnum.optional().default('EMI'),
     date: DateString.optional(),
@@ -55,7 +55,7 @@ export const CreateCollectionSchema = z.object({
 export const SyncCollectionsSchema = z.object({
     collections: z.array(z.object({
         loanId: z.string().min(1),
-        amount: z.number(),
+        amount: z.coerce.number(),
         cycle: CycleEnum.optional(),
         paymentType: PaymentTypeEnum.optional().default('EMI'),
         date: DateString.optional(),

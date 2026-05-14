@@ -10,8 +10,8 @@ import { API_URL } from "@/lib/config"
 
 export default function Login() {
     const navigate = useNavigate()
-    const [username, setUsername] = useState("vudo_admin")
-    const [password, setPassword] = useState("password123")
+    const [username, setUsername] = useState("")
+    const [password, setPassword] = useState("")
     const [error, setError] = useState("")
     const [loading, setLoading] = useState(false)
 
@@ -58,7 +58,7 @@ export default function Login() {
                     </form>
                 </CardContent>
                 <CardFooter className="justify-center">
-                    <p className="text-xs text-muted-foreground">Demo: vudo_admin / password123</p>
+                    <p className="text-xs text-muted-foreground">Chennai Finance Admin Portal</p>
                 </CardFooter>
             </Card>
         </div>

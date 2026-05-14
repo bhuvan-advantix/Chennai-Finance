@@ -18,6 +18,7 @@ enum LoanStatus {
   CLOSED
   OVERDUE
   INACTIVE
+  SUPERSEDED  // Old loan record when a customer was moved to a different category
 }
 
 enum CollectionStatus {
@@ -51,13 +52,21 @@ model User {
   passwordHash  String
   pinHash       String?
   role          Role     @default(AGENT)
+  canMobileReassign Boolean @default(false)
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
   
   // Relations
   customers        Customer[] @relation("CustomerAgent")
   collections      Collection[]
+  assignedCollections Collection[] @relation("CollectionAssignedAgent")
   edits            CollectionEdit[]
+  permanentAssignmentsFrom AgentAssignmentHistory[] @relation("AssignmentFromAgent")
+  permanentAssignmentsTo   AgentAssignmentHistory[] @relation("AssignmentToAgent")
+  assignmentChanges        AgentAssignmentHistory[] @relation("AssignmentChangedBy")
+  tempOriginalAssignments  TemporaryAgentAssignment[] @relation("TempOriginalAgent")
+  tempAssignments          TemporaryAgentAssignment[] @relation("TempAssignedAgent")
+  tempAssignmentCreators   TemporaryAgentAssignment[] @relation("TempAssignmentCreatedBy")
 
   @@index([role])
 }
@@ -75,6 +84,8 @@ model Customer {
   agentId       String?
   agent         User?    @relation("CustomerAgent", fields: [agentId], references: [id])
   loans         Loan[]
+  assignmentHistory AgentAssignmentHistory[]
+  temporaryAssignments TemporaryAgentAssignment[]
 
   @@index([name])
   @@index([status])
@@ -100,6 +111,7 @@ model Loan {
   balance         Decimal    @db.Decimal(12, 2)
   status          LoanStatus @default(ACTIVE)
   loanCategory    String?    // I, II, III, R, C
+  remarks         String?    // Free-text note e.g. "Transferred from Cat III → I from Jan 2023"
   collectionStartDate  Int?   // Day of month (1-28) when collection starts
   followUpDays         Int?   // Days to follow up after due date
   createdAt       DateTime   @default(now())
@@ -144,6 +156,8 @@ model Collection {
   loan          Loan             @relation(fields: [loanId], references: [id])
   collectedById String
   collectedBy   User             @relation(fields: [collectedById], references: [id])
+  assignedAgentIdAtCollection String?
+  assignedAgentAtCollection   User? @relation("CollectionAssignedAgent", fields: [assignedAgentIdAtCollection], references: [id])
   
   createdAt     DateTime         @default(now())
   updatedAt     DateTime         @updatedAt
@@ -152,9 +166,57 @@ model Collection {
 
   @@index([loanId])
   @@index([collectedById])
+  @@index([assignedAgentIdAtCollection])
   @@index([collectedAt])
   @@index([status])
   @@index([loanId, collectedAt])
+}
+
+model AgentAssignmentHistory {
+  id            String   @id @default(cuid())
+  customerId    String
+  customer      Customer @relation(fields: [customerId], references: [id])
+  fromAgentId   String?
+  fromAgent     User?    @relation("AssignmentFromAgent", fields: [fromAgentId], references: [id])
+  toAgentId     String?
+  toAgent       User?    @relation("AssignmentToAgent", fields: [toAgentId], references: [id])
+  assignmentType String  @default("PERMANENT")
+  reason        String?
+  changedById   String?
+  changedBy     User?    @relation("AssignmentChangedBy", fields: [changedById], references: [id])
+  effectiveFrom DateTime @default(now())
+  effectiveTo   DateTime?
+  createdAt     DateTime @default(now())
+
+  @@index([customerId])
+  @@index([fromAgentId])
+  @@index([toAgentId])
+  @@index([effectiveFrom])
+  @@index([assignmentType])
+}
+
+model TemporaryAgentAssignment {
+  id              String   @id @default(cuid())
+  customerId      String
+  customer        Customer @relation(fields: [customerId], references: [id])
+  originalAgentId String?
+  originalAgent   User?    @relation("TempOriginalAgent", fields: [originalAgentId], references: [id])
+  temporaryAgentId String
+  temporaryAgent   User     @relation("TempAssignedAgent", fields: [temporaryAgentId], references: [id])
+  startDate       DateTime
+  endDate         DateTime
+  status          String   @default("ACTIVE")
+  reason          String?
+  createdById     String?
+  createdBy       User?    @relation("TempAssignmentCreatedBy", fields: [createdById], references: [id])
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([customerId])
+  @@index([temporaryAgentId])
+  @@index([originalAgentId])
+  @@index([startDate, endDate])
+  @@index([status])
 }
 
 
@@ -194,4 +256,21 @@ model Disbursement {
 
   loanId          String   @unique
   loan            Loan     @relation(fields: [loanId], references: [id])
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  action      String   // DELETE, UPDATE
+  entity      String   // LOAN, CUSTOMER, COLLECTION
+  entityId    String   // Original record ID
+  entityName  String?  // Human-readable name (customer name, etc.)
+  snapshot    Json     // Full copy of the deleted record
+  deletedBy   String?  // Username of who did it
+  restored    Boolean  @default(false)
+  restoredAt  DateTime?
+  createdAt   DateTime @default(now())
+
+  @@index([entity])
+  @@index([restored])
+  @@index([createdAt])
 }

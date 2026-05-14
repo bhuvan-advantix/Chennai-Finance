@@ -6,6 +6,148 @@ import { CreateCollectionSchema, SyncCollectionsSchema } from '../validators';
 
 const router = Router();
 const prisma = new PrismaClient();
+const BUSINESS_TIME_ZONE = process.env.BUSINESS_TIME_ZONE || 'Asia/Kolkata';
+const IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1000; // 19800000 ms — UTC+05:30
+
+function dateOnlyRange(date: Date) {
+    const start = new Date(date);
+    start.setHours(0, 0, 0, 0);
+    const end = new Date(start);
+    end.setDate(end.getDate() + 1);
+    return { start, end };
+}
+
+/**
+ * Returns the UTC timestamps that bracket an IST calendar date.
+ * IST midnight = UTC previous-day 18:30, so a plain UTC-arithmetic window
+ * would silently shift records across days for IST users.
+ */
+function istDateRange(dateStr: string) {
+    const match = dateStr.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!match) throw new Error(`Invalid date string: ${dateStr}`);
+    const [, yr, mo, dy] = match.map(Number);
+    // IST 00:00 == UTC (date-1) 18:30 == Date.UTC(yr, mo-1, dy) - 5.5h
+    const start = new Date(Date.UTC(yr, mo - 1, dy) - IST_OFFSET_MS);
+    const end   = new Date(start.getTime() + 86400000);
+    return { start, end };
+}
+
+function businessDateKey(date: Date) {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: BUSINESS_TIME_ZONE,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+    }).formatToParts(date);
+
+    const get = (type: string) => parts.find(part => part.type === type)?.value || '';
+    return `${get('year')}-${get('month')}-${get('day')}`;
+}
+
+function requestedDateKey(rawDate: unknown, fallbackDate: Date) {
+    if (typeof rawDate === 'string') {
+        const match = rawDate.match(/^(\d{4})-(\d{2})-(\d{2})/);
+        if (match) return `${match[1]}-${match[2]}-${match[3]}`;
+    }
+
+    return businessDateKey(rawDate ? new Date(rawDate as string) : fallbackDate);
+}
+
+function ensureDateCanBeEdited(req: AuthRequest, res: Response, rawDate: unknown) {
+    const todayKey = businessDateKey(new Date());
+    const dateKey = requestedDateKey(rawDate, new Date());
+
+    if (dateKey > todayKey) {
+        res.status(403).json({ error: 'Future dates cannot be updated' });
+        return false;
+    }
+
+    if (req.user?.role === 'AGENT' && dateKey !== todayKey) {
+        res.status(403).json({ error: 'Agents can update only today. Please contact admin for missed dates.' });
+        return false;
+    }
+
+    return true;
+}
+
+async function getAgentDayCollectionTotal(agentId: string, date: Date) {
+    const { start, end } = dateOnlyRange(date);
+    const collections = await prisma.collection.findMany({
+        where: {
+            collectedAt: { gte: start, lt: end },
+        },
+        select: {
+            amount: true,
+            loanId: true,
+            collectedById: true,
+            assignedAgentIdAtCollection: true,
+            collectedBy: { select: { role: true } },
+        },
+    });
+
+    let total = 0;
+    for (const collection of collections) {
+        let responsibleAgentId = collection.assignedAgentIdAtCollection;
+
+        if (!responsibleAgentId && collection.collectedBy?.role === 'AGENT') {
+            responsibleAgentId = collection.collectedById;
+        }
+
+        if (!responsibleAgentId) {
+            responsibleAgentId = await getResponsibleAgentId(collection.loanId, date);
+        }
+
+        if (responsibleAgentId === agentId) {
+            total += Number(collection.amount || 0);
+        }
+    }
+
+    return total;
+}
+
+function getRequestedAgentId(req: AuthRequest, rawAgentId?: unknown) {
+    if (req.user?.role === 'AGENT') return req.user.id;
+    return (rawAgentId as string | undefined) || '';
+}
+
+async function getResponsibleAgentId(loanId: string, date: Date): Promise<string | null> {
+    const loan = await prisma.loan.findUnique({
+        where: { id: loanId },
+        include: { customer: { select: { id: true, agentId: true } } }
+    });
+    if (!loan?.customer) return null;
+
+    const { start } = dateOnlyRange(date);
+    const temp = await (prisma as any).temporaryAgentAssignment.findFirst({
+        where: {
+            customerId: loan.customer.id,
+            status: 'ACTIVE',
+            startDate: { lte: start },
+            endDate: { gte: start },
+        },
+        orderBy: { createdAt: 'desc' },
+    });
+
+    if (temp?.temporaryAgentId) return temp.temporaryAgentId;
+
+    const history = await (prisma as any).agentAssignmentHistory.findMany({
+        where: {
+            customerId: loan.customer.id,
+            assignmentType: 'PERMANENT',
+        },
+        orderBy: { effectiveFrom: 'asc' },
+    });
+
+    if (history.length > 0) {
+        const first = history[0];
+        if (start < new Date(first.effectiveFrom)) return first.fromAgentId || null;
+
+        const active = history.filter((item: any) => new Date(item.effectiveFrom) <= start).slice(-1)[0];
+        if (active) return active.toAgentId || null;
+    }
+
+    return loan.customer.agentId || null;
+}
 
 // POST /api/v1/collections - Record a collection (Upsert logic)
 router.post('/', authMiddleware, async (req: AuthRequest, res: Response): Promise<void> => {
@@ -23,17 +165,19 @@ router.post('/', authMiddleware, async (req: AuthRequest, res: Response): Promis
 
     const { loanId, amount, cycle, date, paymentType } = validated;
     const collectionDate = date ? new Date(date) : new Date();
-    const today = new Date(collectionDate);
-    today.setHours(0, 0, 0, 0);
-    const tomorrow = new Date(today);
-    tomorrow.setDate(tomorrow.getDate() + 1);
+    if (!ensureDateCanBeEdited(req, res, date)) return;
+    const { start: today, end: tomorrow } = dateOnlyRange(collectionDate);
 
     // Fetch the loan to determine its type
-    const loan = await prisma.loan.findUnique({ where: { id: loanId } });
+    const loan = await prisma.loan.findUnique({
+        where: { id: loanId },
+        include: { customer: { select: { id: true, agentId: true } } }
+    });
     if (!loan) {
         res.status(404).json({ error: 'Loan not found' });
         return;
     }
+    const assignedAgentIdAtCollection = await getResponsibleAgentId(loanId, collectionDate);
 
     const isInterestOnly = loan.loanType === 'INTEREST_ONLY';
     const isPrincipalPayment = paymentType === 'PRINCIPAL';
@@ -59,7 +203,8 @@ router.post('/', authMiddleware, async (req: AuthRequest, res: Response): Promis
             data: {
                 amount: new Prisma.Decimal(newAmount),
                 status: 'PENDING',
-                paymentType: paymentType as any
+                paymentType: paymentType as any,
+                assignedAgentIdAtCollection
             }
         });
 
@@ -77,7 +222,8 @@ router.post('/', authMiddleware, async (req: AuthRequest, res: Response): Promis
                 collectedById: req.user!.id,
                 collectedAt: collectionDate,
                 status: 'PENDING',
-                paymentType: paymentType as any
+                paymentType: paymentType as any,
+                assignedAgentIdAtCollection
             },
         });
     }
@@ -86,7 +232,7 @@ router.post('/', authMiddleware, async (req: AuthRequest, res: Response): Promis
     if (isInterestOnly) {
         if (isPrincipalPayment) {
             // Reduce the outstanding principal, recalculate monthly interest EMI
-            const newBalance = Math.max(0, Number(loan.balance) - newAmount);
+            const newBalance = Math.max(0, Number(loan.balance) - difference);
             const monthlyRate = Number(loan.interestRate) / 100 / 12;
             const newEmi = newBalance * monthlyRate;
 
@@ -103,10 +249,40 @@ router.post('/', authMiddleware, async (req: AuthRequest, res: Response): Promis
         // INTEREST payments do NOT change the balance — interest is a fee on outstanding principal
     } else {
         // DAILY / MONTHLY / RENTAL / CHITFUND: standard balance decrement
+        const newBalance = Math.max(0, Number(loan.balance) - difference);
         await prisma.loan.update({
             where: { id: loanId },
-            data: { balance: { decrement: difference } }
+            data: {
+                balance: new Prisma.Decimal(newBalance),
+                // Auto-close when collection clears the loan balance
+                ...(newBalance <= 0 ? { status: 'CLOSED' } : {})
+            }
         });
+    }
+
+    // 3. Recalculate and persist monthly_stats.json so the web dashboard collection total is up-to-date
+    try {
+        const fs = require('fs');
+        const path = require('path');
+        const statsPath = path.join(__dirname, '..', 'monthly_stats.json');
+        if (fs.existsSync(statsPath)) {
+            const stats = JSON.parse(fs.readFileSync(statsPath, 'utf8'));
+            // Sum all collections for the month this collection belongs to
+            const d = new Date(collectionDate);
+            const monthKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+            if (stats[monthKey] !== undefined) {
+                const startOfMonth = new Date(d.getFullYear(), d.getMonth(), 1);
+                const endOfMonth = new Date(d.getFullYear(), d.getMonth() + 1, 1);
+                const monthlyCollections = await prisma.collection.aggregate({
+                    where: { collectedAt: { gte: startOfMonth, lt: endOfMonth } },
+                    _sum: { amount: true }
+                });
+                stats[monthKey].totalCollected = Number(monthlyCollections._sum.amount || 0);
+                fs.writeFileSync(statsPath, JSON.stringify(stats, null, 2));
+            }
+        }
+    } catch(e) {
+        console.error('monthly_stats collection sync failed:', e);
     }
 
     res.status(201).json(collection);
@@ -128,16 +304,18 @@ router.post('/sync', authMiddleware, async (req: AuthRequest, res: Response): Pr
 
     const { collections } = validated;
 
+    for (const c of collections) {
+        if (!ensureDateCanBeEdited(req, res, c.date)) return;
+    }
+
     // Create collections and update loan balances in a transaction
     const results: any[] = [];
 
     for (const c of collections) {
         const newAmount = Number(c.amount);
         const collectionDate = c.date ? new Date(c.date) : new Date();
-        const startOfDay = new Date(collectionDate);
-        startOfDay.setHours(0, 0, 0, 0);
-        const endOfDay = new Date(startOfDay);
-        endOfDay.setDate(endOfDay.getDate() + 1);
+        const { start: startOfDay, end: endOfDay } = dateOnlyRange(collectionDate);
+        const assignedAgentIdAtCollection = await getResponsibleAgentId(c.loanId, collectionDate);
 
         const existingList = await prisma.collection.findMany({
             where: {
@@ -157,7 +335,12 @@ router.post('/sync', authMiddleware, async (req: AuthRequest, res: Response): Pr
         if (existingList.length > 0) {
             collection = await prisma.collection.update({
                 where: { id: existingList[0].id },
-                data: { amount: new Prisma.Decimal(newAmount), status: 'SYNCED', syncedAt: new Date() }
+                data: {
+                    amount: new Prisma.Decimal(newAmount),
+                    status: 'SYNCED',
+                    syncedAt: new Date(),
+                    assignedAgentIdAtCollection
+                }
             });
 
             if (existingList.length > 1) {
@@ -175,25 +358,21 @@ router.post('/sync', authMiddleware, async (req: AuthRequest, res: Response): Pr
                     collectedAt: collectionDate,
                     status: 'SYNCED',
                     syncedAt: new Date(),
+                    assignedAgentIdAtCollection
                 },
             });
         }
 
-        // Adjust loan balance
-        const updatedLoan = await prisma.loan.update({
+        // Adjust loan balance and keep completed loans in the closed list
+        const loan = await prisma.loan.findUnique({ where: { id: c.loanId }, select: { balance: true } });
+        const newBalance = Math.max(0, Number(loan?.balance || 0) - difference);
+        await prisma.loan.update({
             where: { id: c.loanId },
             data: {
-                balance: { decrement: difference }
+                balance: new Prisma.Decimal(newBalance),
+                ...(newBalance <= 0 ? { status: 'CLOSED' } : {})
             },
         });
-
-        // If balance is 0 or less, mark as CLOSED
-        if (Number(updatedLoan.balance) <= 0) {
-            await prisma.loan.update({
-                where: { id: c.loanId },
-                data: { status: 'CLOSED' }
-            });
-        }
 
         results.push(collection);
     }
@@ -201,9 +380,97 @@ router.post('/sync', authMiddleware, async (req: AuthRequest, res: Response): Pr
     res.json({ synced: results.length, collections: results });
 });
 
+// GET /api/v1/collections/reconciliation - Agent/date day tally status
+router.get('/reconciliation', authMiddleware, async (req: AuthRequest, res: Response): Promise<void> => {
+    const date = req.query.date ? new Date(req.query.date as string) : new Date();
+    const agentId = getRequestedAgentId(req, req.query.agentId);
+    if (!agentId) {
+        res.status(400).json({ error: 'agentId is required' });
+        return;
+    }
+
+    const { start, end } = dateOnlyRange(date);
+    const appTotal = await getAgentDayCollectionTotal(agentId, date);
+    const reconciliation = await (prisma as any).reconciliation.findFirst({
+        where: {
+            agentId,
+            date: { gte: start, lt: end },
+        }
+    });
+
+    res.json({
+        agentId,
+        date: start,
+        appTotal,
+        actualTotal: reconciliation ? Number(reconciliation.actualTotal || 0) : null,
+        discrepancy: reconciliation ? Number(reconciliation.discrepancy || 0) : null,
+        isMatched: reconciliation ? Number(reconciliation.discrepancy || 0) === 0 : false,
+        isLocked: Boolean(reconciliation?.isLocked),
+        notes: reconciliation?.notes || null,
+        reconciledBy: reconciliation?.reconciledBy || null,
+    });
+});
+
+// POST /api/v1/collections/reconciliation - Save paper total for agent/date
+router.post('/reconciliation', authMiddleware, async (req: AuthRequest, res: Response): Promise<void> => {
+    const date = req.body.date ? new Date(req.body.date) : new Date();
+    const agentId = getRequestedAgentId(req, req.body.agentId);
+    const actualTotal = Number(req.body.actualTotal);
+    const notes = req.body.notes || null;
+
+    if (!agentId) {
+        res.status(400).json({ error: 'agentId is required' });
+        return;
+    }
+    if (!Number.isFinite(actualTotal) || actualTotal < 0) {
+        res.status(400).json({ error: 'actualTotal must be a valid amount' });
+        return;
+    }
+    if (!ensureDateCanBeEdited(req, res, req.body.date)) return;
+
+    const { start, end } = dateOnlyRange(date);
+    const appTotal = await getAgentDayCollectionTotal(agentId, date);
+    const discrepancy = actualTotal - appTotal;
+
+    const existing = await (prisma as any).reconciliation.findFirst({
+        where: {
+            agentId,
+            date: { gte: start, lt: end },
+        }
+    });
+
+    const payload = {
+        date: start,
+        agentId,
+        appTotal: new Prisma.Decimal(appTotal),
+        actualTotal: new Prisma.Decimal(actualTotal),
+        discrepancy: new Prisma.Decimal(discrepancy),
+        notes,
+        reconciledBy: req.user?.username || req.user?.id || 'unknown',
+        isLocked: discrepancy === 0,
+    };
+
+    const reconciliation = existing
+        ? await (prisma as any).reconciliation.update({ where: { id: existing.id }, data: payload })
+        : await (prisma as any).reconciliation.create({ data: payload });
+
+    res.json({
+        id: reconciliation.id,
+        agentId,
+        date: start,
+        appTotal,
+        actualTotal,
+        discrepancy,
+        isMatched: discrepancy === 0,
+        isLocked: discrepancy === 0,
+        notes,
+        reconciledBy: reconciliation.reconciledBy,
+    });
+});
+
 // GET /api/v1/collections/months - All months with loans OR collections (for dropdown)
 router.get('/months', authMiddleware, async (req: AuthRequest, res: Response): Promise<void> => {
-    // 1. Collection months
+    // 1. Collection months — sum total collected amount per month
     const allCollections = await prisma.collection.findMany({
         select: { collectedAt: true, amount: true, loanId: true },
     });
@@ -217,33 +484,32 @@ router.get('/months', authMiddleware, async (req: AuthRequest, res: Response): P
         monthMap[key].loanIds.add(c.loanId);
     }
 
-    // 2. Loan issue date months (to catch months like Jan 2026 that have loans but no collections)
-    const allLoans = await prisma.loan.findMany({
-        select: { startDate: true, id: true, principal: true }
-    });
-    const issueMonthMap: Record<string, { loanCount: number; principalTotal: number }> = {};
-    for (const l of allLoans) {
-        if (!l.startDate) continue;
-        const d = new Date(l.startDate);
-        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-        if (!issueMonthMap[key]) issueMonthMap[key] = { loanCount: 0, principalTotal: 0 };
-        issueMonthMap[key].loanCount++;
-        issueMonthMap[key].principalTotal += Number(l.principal || 0);
-    }
+    // 2. Load per-month stats from monthly_stats.json
+    //    This file is updated in real-time whenever a loan principal is edited via the PUT route.
+    let manualStats: Record<string, { principal: number; count: number }> = {};
+    try {
+        const fs = require('fs');
+        const path = require('path');
+        const statsPath = path.join(__dirname, '..', 'monthly_stats.json');
+        if (fs.existsSync(statsPath)) {
+            manualStats = JSON.parse(fs.readFileSync(statsPath, 'utf8'));
+        }
+    } catch(e) {}
 
-    // 3. Merge — union of all months from collections + loan issue dates
-    const allMonths = new Set([...Object.keys(monthMap), ...Object.keys(issueMonthMap)]);
-
-    const result = Array.from(allMonths).map(month => ({
-        month,
-        collectionCount: monthMap[month]?.collectionCount ?? 0,
-        totalAmount:     monthMap[month]?.totalAmount ?? 0,
-        loanCount:       Math.max(monthMap[month]?.loanIds.size ?? 0, issueMonthMap[month]?.loanCount ?? 0),
-        principalTotal:  issueMonthMap[month]?.principalTotal ?? 0,
-        hasCollections:  !!monthMap[month],
-    })).sort((a, b) => b.month.localeCompare(a.month)); // newest first
+    const result = Array.from(Object.keys(monthMap)).map(month => {
+        const stat = manualStats[month];
+        return {
+            month,
+            collectionCount: monthMap[month]?.collectionCount ?? 0,
+            totalAmount:     monthMap[month]?.totalAmount ?? 0,
+            loanCount:       stat?.count ?? 0,
+            principalTotal:  stat?.principal ?? 0,
+            hasCollections:  true,
+        };
+    }).sort((a, b) => b.month.localeCompare(a.month)); // newest first
 
     res.json(result);
+
 });
 
 // GET /api/v1/collections - List collections
@@ -255,8 +521,11 @@ router.get('/', authMiddleware, async (req: AuthRequest, res: Response): Promise
     if (agentId) where.collectedById = agentId as string;
     if (cycle) where.cycle = cycle as CollectionCycle;
     if (date) {
-        const d = new Date(date as string);
-        where.collectedAt = { gte: d, lt: new Date(d.getTime() + 86400000) };
+        // Use IST-aware boundaries so records stored with real timestamps
+        // are always grouped by the correct IST calendar date.
+        const dateKey = requestedDateKey(date, new Date());
+        const { start, end } = istDateRange(dateKey);
+        where.collectedAt = { gte: start, lt: end };
     }
     if (req.query.startDate && req.query.endDate) {
         where.collectedAt = {
@@ -273,7 +542,8 @@ router.get('/', authMiddleware, async (req: AuthRequest, res: Response): Promise
                     customer: { select: { name: true, customerCode: true } }
                 }
             },
-            collectedBy: { select: { username: true, role: true } }
+            collectedBy: { select: { id: true, username: true, role: true } },
+            assignedAgentAtCollection: { select: { id: true, username: true, role: true } }
         },
         orderBy: { collectedAt: 'desc' },
     });

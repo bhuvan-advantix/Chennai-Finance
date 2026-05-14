@@ -5,6 +5,11 @@ import * as Crypto from 'expo-crypto';
 import { Platform } from 'react-native';
 import { API_URL } from '../lib/config';
 
+const localDateISO = () => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+};
+
 export const SyncService = {
     getHeaders: async () => {
         let token;
@@ -22,16 +27,23 @@ export const SyncService = {
             const db = await getDB();
 
             // Fetch Customers, Loans, AND Collections from backend
-            const today = new Date().toISOString().split('T')[0];
+            const today = localDateISO();
+            const timeoutCfg = { timeout: 20000, headers };
             const [customersRes, loansRes, collectionsRes] = await Promise.all([
-                axios.get(`${API_URL}/customers?limit=10000`, { headers }),
-                axios.get(`${API_URL}/loans?status=ACTIVE,OVERDUE&limit=10000`, { headers }),
-                axios.get(`${API_URL}/collections?date=${today}&limit=10000`, { headers })
+                axios.get(`${API_URL}/customers?limit=500&effectiveDate=${today}`, timeoutCfg),
+                axios.get(`${API_URL}/loans?status=ACTIVE,OVERDUE&limit=500&effectiveDate=${today}`, timeoutCfg),
+                axios.get(`${API_URL}/collections?date=${today}&limit=500`, timeoutCfg)
             ]);
 
-            const customers = customersRes.data.data || customersRes.data || [];
+            const fetchedCustomers = customersRes.data.data || customersRes.data || [];
             const loans = loansRes.data.data || loansRes.data || [];
             const collections = collectionsRes.data.data || collectionsRes.data || [];
+            const customerMap = new Map<string, any>();
+            for (const c of fetchedCustomers) customerMap.set(c.id, c);
+            for (const l of loans) {
+                if (l.customer?.id) customerMap.set(l.customer.id, l.customer);
+            }
+            const customers = Array.from(customerMap.values());
 
             // Bulk Insert/Replace
             await db.withTransactionAsync(async () => {
@@ -47,23 +59,21 @@ export const SyncService = {
                 for (const c of customers) {
                     await db.runAsync(
                         'INSERT INTO customers (id, name, phone, agentId, status, category, agentName, customerCode, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                        [c.id, c.name, c.phone, c.agentId || null, c.status, c.category, c.agent?.username || 'N/A', c.customerCode || null, c.updatedAt]
+                        [c.id, c.name, c.phone, c.effectiveAgentId || c.agentId || null, c.status, c.category, c.effectiveAgent?.username || c.agent?.username || 'N/A', c.customerCode || null, c.updatedAt]
                     );
                 }
 
                 for (const l of loans) {
-                    // Backend loan object might need mapping
                     await db.runAsync(
                         'INSERT INTO loans (id, customerId, totalAmount, balance, type, emiAmount, dailyCollection, status, accountCode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                        [l.id, l.customerId, l.totalAmount, l.balance, l.loanType, l.emiAmount, l.dailyCollection, l.status, l.accountCode || null]
+                        [l.id || null, l.customerId || null, l.totalAmount || null, l.balance || null, l.loanType || null, l.emiAmount || null, l.dailyCollection || null, l.status || null, l.accountCode || null]
                     );
                 }
 
                 for (const col of collections) {
-                    // Insert server collections as SYNCED. Pending local ones remain untouched.
                     await db.runAsync(
                         'INSERT OR IGNORE INTO collections (id, loanId, amount, cycle, collectedAt, status) VALUES (?, ?, ?, ?, ?, ?)',
-                        [col.id, col.loanId, col.amount, col.cycle || 'MORNING', col.collectedAt, 'SYNCED']
+                        [col.id || null, col.loanId || null, col.amount || null, col.cycle || 'MORNING', col.collectedAt || null, 'SYNCED']
                     );
                 }
             });
@@ -74,9 +84,10 @@ export const SyncService = {
             }
             return { success: true, customers: customers.length, loans: loans.length, collections: collections.length };
 
-        } catch (error) {
+        } catch (error: any) {
             console.error("Pull Sync Failed", error);
-            throw error;
+            const msg = error.code === 'ECONNABORTED' ? "Network timeout pulling data." : (error.message || "Unknown error");
+            throw new Error("Pull Error: " + msg);
         }
     },
 
@@ -101,10 +112,10 @@ export const SyncService = {
                         amount: item.amount,
                         cycle: item.cycle || 'MORNING',
                         date: item.collectedAt // Backend should expect ISO string
-                    }, { headers });
+                    }, { headers, timeout: 15000 });
 
                     // Mark as Synced
-                    await db.runAsync('UPDATE collections SET status = ? WHERE id = ?', ['SYNCED', item.id]);
+                    await db.runAsync('UPDATE collections SET status = ? WHERE id = ?', ['SYNCED', item.id || null]);
                     console.log(`[PUSH SYNC] Success for ${item.id}`);
                 } catch (err: any) {
                     console.error(`Failed to push collection ${item.id}`, err.response?.data || err.message);
@@ -114,15 +125,16 @@ export const SyncService = {
 
             return { success: true, count: pending.length };
 
-        } catch (error) {
+        } catch (error: any) {
             console.error("Push Sync Failed", error);
-            throw error;
+            const msg = error.code === 'ECONNABORTED' ? "Network timeout pushing data." : (error.message || "Unknown error");
+            throw new Error("Push Error: " + msg);
         }
     },
 
     recordCollection: async (loanId: string, amount: number, cycle: 'MORNING' | 'EVENING') => {
         const db = await getDB();
-        const today = new Date().toISOString().split('T')[0];
+        const today = localDateISO();
 
         // Check for existing collection for this loan, cycle, and today
         const existingList = await db.getAllAsync(
@@ -154,12 +166,12 @@ export const SyncService = {
 
             await db.runAsync(
                 'INSERT INTO collections (id, loanId, amount, cycle, collectedAt, status) VALUES (?, ?, ?, ?, ?, ?)',
-                [id, loanId, amount, cycle, date, 'PENDING']
+                [id || null, loanId || null, amount || 0, cycle || 'MORNING', date || null, 'PENDING']
             );
 
             await db.runAsync(
                 'UPDATE loans SET balance = balance - ? WHERE id = ?',
-                [amount, loanId]
+                [amount || 0, loanId || null]
             );
 
             return id;

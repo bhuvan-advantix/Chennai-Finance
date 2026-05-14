@@ -1,205 +1,402 @@
-# Chennai Finance — Deployment Guide (Hostinger VPS)
+# Chennai Finance - Easy Local Setup Guide
 
-## Prerequisites
+This guide explains how to run the Chennai Finance project on a local computer.
 
-- Hostinger VPS with Ubuntu 22.04+ (or similar Linux)
-- SSH access to the VPS
-- Domain name (optional but recommended)
+Read this first:
 
----
+- The code is in this GitHub project.
+- The database data is separate from the code.
+- To get all customers, loans, and collections locally, you need the database dump file.
+- The local database is only a copy. Production data can change later.
+- Local changes do not affect production.
 
-## 0. Prepare Database (Local)
+## 1. What To Install First
 
-Before deploying, export your local database so you can upload the data to your VPS.
+Install these two apps:
 
-```bash
-# From your local machine (where the app is currently running)
-pg_dump -U postgres -d chennai_finance -F c -f chennai_finance_backup.dump
+1. Git
+2. Docker Desktop
+
+After installing Docker Desktop, open it once and wait until Docker is running.
+
+You do not need to install PostgreSQL separately.
+You do not need to install Node.js separately if you run with Docker.
+
+## 2. Important Files
+
+These files are important:
+
+```text
+docker-compose.yml
 ```
 
----
+Starts the local database, API, and web app.
 
-## 1. Upload Files to VPS
-
-```bash
-# From your local machine
-scp -r deploy/ root@YOUR_VPS_IP:/root/chennai-finance/
+```text
+.env
 ```
 
-Or use an SFTP client (FileZilla, Cyberduck) to upload the `deploy/` folder.
+Local private settings. This has database password, JWT secret, and local URLs.
 
----
-
-## 2. Install Docker on VPS
-
-SSH into your VPS and run:
-
-```bash
-ssh root@YOUR_VPS_IP
-
-# Install Docker
-curl -fsSL https://get.docker.com -o get-docker.sh
-sh get-docker.sh
-
-# Install Docker Compose plugin
-apt-get install docker-compose-plugin -y
-
-# Verify
-docker --version
-docker compose version
+```text
+.env.production
 ```
 
----
+Production/private settings template. Do not share real secrets publicly.
 
-## 3. Configure Environment
-
-```bash
-cd /root/chennai-finance
-
-# Create .env from template
-cp .env.production .env
-
-# Edit with your values
-nano .env
+```text
+database/latest_data.dump
 ```
 
-**Required changes in `.env`:**
+This is the database copy file. It contains the customer, loan, collection, and user data.
 
-| Variable       | What to set                                              |
-| -------------- | -------------------------------------------------------- |
-| `DB_PASSWORD`  | Strong random password                                   |
-| `DATABASE_URL` | Update password in the connection string to match above  |
-| `JWT_SECRET`   | Run `openssl rand -base64 64` and paste the output       |
-| `API_URL`      | `http://YOUR_VPS_IP:4000/api/v1` or your domain          |
-| `FRONTEND_URL` | `http://YOUR_VPS_IP` or your domain                      |
-
----
-
-## 4. Build and Start
-
-```bash
-# Build and start all services
-docker compose up -d --build
+```text
+packages/database/prisma/schema.prisma
 ```
 
-This will:
+This is the database structure.
 
-- Pull PostgreSQL 15 image
-- Build the API from TypeScript source
-- Build the Web app with Vite and serve via Nginx
-- Start all 3 containers
-
----
-
-## 5. Run Database Migrations
-
-```bash
-# Run Prisma migrations to create tables
-docker exec chennai-finance-api sh -c "cd /app/packages/database && npx prisma migrate deploy"
-
-# Seed the admin user
-docker exec -i chennai-finance-db psql -U postgres -d chennai_finance < database/seed_admin.sql
+```text
+packages/database/prisma/migrations/
 ```
 
----
+These files create/update database tables.
 
-## 6. Import Existing Data (Optional)
-
-If you have a database dump from your local machine:
-
-```bash
-# Copy backup to VPS
-scp chennai_finance_backup.dump root@YOUR_VPS_IP:/root/chennai-finance/
-
-# Import
-docker cp chennai_finance_backup.dump chennai-finance-db:/tmp/
-docker exec -i chennai-finance-db pg_restore \
-  -U postgres -d chennai_finance \
-  --clean --if-exists \
-  /tmp/chennai_finance_backup.dump
+```text
+apps/api/
 ```
 
-See `database/backup_restore_guide.md` for more options.
+Backend API code.
 
----
+```text
+apps/web/
+```
 
-## 7. Verify Deployment
+Main web app code.
 
-```bash
-# Check containers are running
+```text
+apps/mobile/
+```
+
+Mobile app and mobile web code.
+
+## 3. Very Important Database Note
+
+Production database and local database are not the same thing.
+
+Production database:
+
+```text
+Real live data on the server.
+```
+
+Local database:
+
+```text
+A copy restored on your computer.
+```
+
+If production changes tomorrow, your local database will not update automatically.
+
+To update local data again, you need a new dump file:
+
+```text
+database/latest_data.dump
+```
+
+Restoring data locally does not change production.
+
+## 4. First Time Run - Windows CMD
+
+Open Command Prompt.
+
+Go to the folder where you want the project.
+
+Run:
+
+```cmd
+git clone https://github.com/bhuvan-advantix/Chennai-Finance.git
+cd Chennai-Finance
+```
+
+If `.env` is missing, create it:
+
+```cmd
+copy .env.production .env
+```
+
+Now start the local database:
+
+```cmd
+docker compose up -d postgres
+```
+
+Now restore the database data:
+
+```cmd
+docker cp database/latest_data.dump chennai-finance-db:/tmp/latest_data.dump
+docker exec chennai-finance-db pg_restore -U postgres -d chennai_finance --clean --if-exists --no-owner --no-acl /tmp/latest_data.dump
+```
+
+Now start the app:
+
+```cmd
+docker compose up -d api web
+```
+
+Check if everything is running:
+
+```cmd
 docker compose ps
+```
 
-# Check API health
+Check API:
+
+```cmd
 curl http://localhost:4000/health
-
-# Check web app
-curl http://localhost:80
-
-# Check database
-docker exec -i chennai-finance-db psql -U postgres -d chennai_finance \
-  -c "SELECT count(*) FROM \"User\";"
 ```
 
----
+Open this in browser:
 
-## 8. Mobile App Configuration
-
-The mobile app (Expo/React Native) runs on user devices, not on the VPS.
-
-Update `apps/mobile/lib/config.ts` with your VPS IP/domain:
-
-```typescript
-export const LOCAL_IP = 'YOUR_VPS_IP_OR_DOMAIN';
-
-export const API_URL = Platform.OS === 'web'
-    ? "http://YOUR_VPS_IP_OR_DOMAIN:4000/api/v1"
-    : `http://${LOCAL_IP}:4000/api/v1`;
+```text
+http://localhost:8080
 ```
 
-Then build the APK/IPA using Expo:
+## 5. First Time Run - PowerShell
 
-```bash
-cd apps/mobile
-npx expo prebuild
-npx eas build --platform android  # or ios
+Open PowerShell.
+
+Run:
+
+```powershell
+git clone https://github.com/bhuvan-advantix/Chennai-Finance.git
+cd Chennai-Finance
+Copy-Item .env.production .env
+docker compose up -d postgres
+docker cp database/latest_data.dump chennai-finance-db:/tmp/latest_data.dump
+docker exec chennai-finance-db pg_restore -U postgres -d chennai_finance --clean --if-exists --no-owner --no-acl /tmp/latest_data.dump
+docker compose up -d api web
+docker compose ps
+Invoke-WebRequest -UseBasicParsing http://localhost:4000/health
 ```
 
----
+Open this in browser:
 
-## Common Commands
+```text
+http://localhost:8080
+```
 
-```bash
-# View logs
-docker compose logs -f api
-docker compose logs -f web
-docker compose logs -f postgres
+## 6. Local Website Links
 
-# Restart a service
-docker compose restart api
+Main web app:
 
-# Stop everything
+```text
+http://localhost:8080
+```
+
+API health check:
+
+```text
+http://localhost:4000/health
+```
+
+Database:
+
+```text
+localhost:5432
+```
+
+## 7. If The Database Dump File Is Missing
+
+If this file is missing:
+
+```text
+database/latest_data.dump
+```
+
+then full customer data will not be restored.
+
+The app may start, but it will not have all customers, loans, and collections.
+
+In that case, ask the manager for the latest database dump file.
+
+The file must be placed here:
+
+```text
+database/latest_data.dump
+```
+
+Then run the restore command again:
+
+```cmd
+docker cp database/latest_data.dump chennai-finance-db:/tmp/latest_data.dump
+docker exec chennai-finance-db pg_restore -U postgres -d chennai_finance --clean --if-exists --no-owner --no-acl /tmp/latest_data.dump
+```
+
+## 8. How To Check Database Data
+
+Check users:
+
+```cmd
+docker exec -i chennai-finance-db psql -U postgres -d chennai_finance -c "SELECT count(*) FROM ""User"";"
+```
+
+Check customers:
+
+```cmd
+docker exec -i chennai-finance-db psql -U postgres -d chennai_finance -c "SELECT count(*) FROM ""Customer"";"
+```
+
+Check loans:
+
+```cmd
+docker exec -i chennai-finance-db psql -U postgres -d chennai_finance -c "SELECT count(*) FROM ""Loan"";"
+```
+
+Check collections:
+
+```cmd
+docker exec -i chennai-finance-db psql -U postgres -d chennai_finance -c "SELECT count(*) FROM ""Collection"";"
+```
+
+## 9. Normal Daily Commands
+
+Start everything:
+
+```cmd
+docker compose up -d
+```
+
+Stop everything:
+
+```cmd
 docker compose down
+```
 
-# Stop and remove data volumes (CAUTION: deletes DB data)
-docker compose down -v
+Restart API:
 
-# Rebuild after code changes
+```cmd
+docker compose restart api
+```
+
+See API logs:
+
+```cmd
+docker compose logs -f api
+```
+
+See web logs:
+
+```cmd
+docker compose logs -f web
+```
+
+See database logs:
+
+```cmd
+docker compose logs -f postgres
+```
+
+Rebuild after code changes:
+
+```cmd
 docker compose up -d --build
 ```
 
----
+## 10. Reset Local Database
 
-## Firewall Setup
+This deletes only the local Docker database.
 
-Open the required ports on your VPS:
+It does not touch production.
 
-```bash
-ufw allow 22    # SSH
-ufw allow 80    # Web (HTTP)
-ufw allow 443   # Web (HTTPS) — if using SSL
-ufw allow 4000  # API (or close if proxying through Nginx)
-ufw enable
+```cmd
+docker compose down -v
+docker compose up -d postgres
+docker cp database/latest_data.dump chennai-finance-db:/tmp/latest_data.dump
+docker exec chennai-finance-db pg_restore -U postgres -d chennai_finance --clean --if-exists --no-owner --no-acl /tmp/latest_data.dump
+docker compose up -d api web
 ```
 
-> **Tip:** If you set up a domain with SSL (Let's Encrypt), you can close port 4000
-> and route all API traffic through Nginx on port 443.
+## 11. Production Details
+
+Production server login should not be written inside README.
+
+Use this format when sharing through a secure password manager:
+
+```text
+SSH user:     root
+SSH host:     <production-server-ip-or-domain>
+SSH password: <stored in password manager>
+```
+
+Never put real production passwords in GitHub.
+
+Never put real database passwords in GitHub.
+
+Never put JWT secrets in GitHub.
+
+## 12. What To Send To A New Developer
+
+Send these:
+
+```text
+https://github.com/bhuvan-advantix/Chennai-Finance.git
+database/latest_data.dump
+.env file or safe local env values
+this README
+```
+
+Tell them:
+
+```text
+Install Git.
+Install Docker Desktop.
+Clone repo.
+Put latest_data.dump inside database folder.
+Run the commands from section 4 or section 5.
+Open http://localhost:8080.
+```
+
+## 13. Quick Full Command List For CMD
+
+Use this after Git and Docker Desktop are installed:
+
+```cmd
+git clone https://github.com/bhuvan-advantix/Chennai-Finance.git
+cd Chennai-Finance
+copy .env.production .env
+docker compose up -d postgres
+docker cp database/latest_data.dump chennai-finance-db:/tmp/latest_data.dump
+docker exec chennai-finance-db pg_restore -U postgres -d chennai_finance --clean --if-exists --no-owner --no-acl /tmp/latest_data.dump
+docker compose up -d api web
+docker compose ps
+curl http://localhost:4000/health
+```
+
+Then open:
+
+```text
+http://localhost:8080
+```
+
+## 14. Quick Full Command List For PowerShell
+
+Use this after Git and Docker Desktop are installed:
+
+```powershell
+git clone https://github.com/bhuvan-advantix/Chennai-Finance.git
+cd Chennai-Finance
+Copy-Item .env.production .env
+docker compose up -d postgres
+docker cp database/latest_data.dump chennai-finance-db:/tmp/latest_data.dump
+docker exec chennai-finance-db pg_restore -U postgres -d chennai_finance --clean --if-exists --no-owner --no-acl /tmp/latest_data.dump
+docker compose up -d api web
+docker compose ps
+Invoke-WebRequest -UseBasicParsing http://localhost:4000/health
+```
+
+Then open:
+
+```text
+http://localhost:8080
+```

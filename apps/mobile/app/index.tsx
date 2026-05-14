@@ -27,7 +27,7 @@ export default function LoginScreen() {
             const response = await axios.post(`${API_URL}/auth/login`, {
                 username,
                 pin
-            });
+            }, { timeout: 15000 });
 
             const { token, user } = response.data;
 
@@ -39,20 +39,28 @@ export default function LoginScreen() {
                 await SecureStore.setItemAsync("user", JSON.stringify(user));
             }
 
-            // Initialize DB and Initial Sync
-            try {
-                const { initDB } = require('../lib/db');
-                const { SyncService } = require('../services/sync');
-
-                await initDB();
-                await SyncService.pullData();
-            } catch (e) {
-                console.error("Initial Sync Failed", e);
-            }
-
+            // Navigate immediately — sync runs in background, never blocking login
             router.replace("/(tabs)");
-        } catch (error) {
-            Alert.alert("Login Failed", "Invalid Username/PIN or Server Error");
+
+            // Background sync — failures are silently logged, never shown to user
+            setTimeout(async () => {
+                try {
+                    const { initDB } = require('../lib/db');
+                    const { SyncService } = require('../services/sync');
+                    await initDB();
+                    await SyncService.pullData();
+                } catch (e) {
+                    console.error("Background sync failed (non-critical):", e);
+                }
+            }, 500);
+        } catch (error: any) {
+            if (error.code === 'ECONNABORTED' || error.message?.includes('timeout')) {
+                Alert.alert("Connection Timeout", "Cannot reach the server. Check your internet connection and try again.");
+            } else if (error.response?.status === 401) {
+                Alert.alert("Login Failed", "Invalid Username or PIN. Please check and try again.");
+            } else {
+                Alert.alert("Login Failed", "Server error. Please try again in a moment.");
+            }
             console.error(error);
         } finally {
             setLoading(false);

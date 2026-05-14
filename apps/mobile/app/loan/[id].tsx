@@ -4,6 +4,13 @@ import { useEffect, useState } from "react";
 import { getDB } from "../../lib/db";
 import { SyncService } from "../../services/sync";
 import { ChevronLeft, Save } from "lucide-react-native";
+import axios from "axios";
+import { API_URL } from "../../lib/config";
+
+const localDateISO = () => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+};
 
 export default function LoanDetailScreen() {
     const { id } = useLocalSearchParams(); // This is Customer ID
@@ -11,7 +18,9 @@ export default function LoanDetailScreen() {
     const [loans, setLoans] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
     const [collecting, setCollecting] = useState<string | null>(null); // Loan ID being collected
-    const [amount, setAmount] = useState("");
+    const [amounts, setAmounts] = useState<Record<string, string>>({});
+    const currentHour = new Date().getHours();
+    const cycle = currentHour >= 5 && currentHour < 15 ? 'MORNING' : 'EVENING';
 
     useEffect(() => {
         loadData();
@@ -39,19 +48,36 @@ export default function LoanDetailScreen() {
     };
 
     const handleSave = async (loanId: string) => {
-        if (!amount || isNaN(Number(amount))) {
+        const amountValue = amounts[loanId]?.trim() || "";
+
+        if (amountValue === "" || isNaN(Number(amountValue))) {
             Alert.alert("Invalid Amount", "Please enter a valid number");
             return;
         }
 
         setCollecting(loanId);
         try {
-            await SyncService.recordCollection(loanId, Number(amount));
-            Alert.alert("Saved", "Collection recorded offline");
-            setAmount("");
-            loadData(); // Refresh to show new balance
+            const headers = await SyncService.getHeaders();
+            await axios.post(`${API_URL}/collections`, {
+                loanId,
+                amount: Number(amountValue),
+                cycle,
+                date: localDateISO()
+            }, { headers, timeout: 15000 });
+
+            setAmounts(prev => ({ ...prev, [loanId]: "" }));
+            await SyncService.pullData();
+            await loadData();
+            Alert.alert("Saved", "Collection recorded");
         } catch (e) {
-            Alert.alert("Error", "Could not save collection");
+            try {
+                await SyncService.recordCollection(loanId, Number(amountValue), cycle);
+                setAmounts(prev => ({ ...prev, [loanId]: "" }));
+                await loadData();
+                Alert.alert("Saved Locally", "Server unavailable. Collection will sync automatically.");
+            } catch {
+                Alert.alert("Error", "Could not save collection");
+            }
         } finally {
             setCollecting(null);
         }
@@ -72,7 +98,12 @@ export default function LoanDetailScreen() {
                 )
             }} />
 
-            <ScrollView className="p-4">
+            <ScrollView
+                className="p-4"
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+                contentContainerStyle={{ paddingBottom: 24 }}
+            >
                 {/* Customer Header */}
                 <View className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm mb-6">
                     <Text className="text-2xl font-bold text-gray-800">{customer.name}</Text>
@@ -114,8 +145,8 @@ export default function LoanDetailScreen() {
                                 className="flex-1 bg-gray-50 border border-gray-300 rounded-lg px-4 h-12 text-lg font-bold"
                                 placeholder="Amount"
                                 keyboardType="numeric"
-                                value={amount}
-                                onChangeText={setAmount}
+                                value={amounts[loan.id] || ""}
+                                onChangeText={(value) => setAmounts(prev => ({ ...prev, [loan.id]: value }))}
                             />
                             <TouchableOpacity
                                 className="bg-primary w-12 h-12 rounded-lg items-center justify-center"

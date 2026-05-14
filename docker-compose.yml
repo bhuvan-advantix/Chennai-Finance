@@ -45,6 +45,7 @@ services:
       PORT: 4000
       NODE_ENV: production
       JWT_SECRET: ${JWT_SECRET}
+      TZ: Asia/Kolkata
     ports:
       - "4000:4000"
     depends_on:
@@ -63,9 +64,21 @@ services:
     container_name: chennai-finance-web
     restart: unless-stopped
     ports:
-      - "80:80"
+      - "127.0.0.1:8080:80"
     depends_on:
       - api
+    networks:
+      - app-network
+
+  # ── Mobile Agent Web App ─────────────────────────────────
+  mobile-web:
+    build:
+      context: .
+      dockerfile: apps/mobile/Dockerfile.web
+    container_name: chennai-finance-mobile
+    restart: unless-stopped
+    ports:
+      - "8081:80"
     networks:
       - app-network
 
