@@ -3,8 +3,8 @@ import axios from "axios"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
-import { UserPlus, Loader2, ChevronRight, ChevronDown, ArrowRightLeft, Users, Search, CheckSquare, CalendarClock, XCircle } from "lucide-react"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
+import { UserPlus, Loader2, ChevronRight, ChevronDown, ArrowRightLeft, Users, Search, CheckSquare, CalendarClock, XCircle, UserCog, ShieldCheck, Smartphone, Ban, KeyRound, Save, Trash2, Eye, EyeOff } from "lucide-react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 
 import { API_URL } from "@/lib/config"
@@ -20,20 +20,24 @@ const getLocalDateKey = (value: Date | string = new Date()) => {
 
 export default function Agents() {
     const [agents, setAgents] = useState<any[]>([])
+    const [accounts, setAccounts] = useState<any[]>([])
     const [customers, setCustomers] = useState<any[]>([])
     const [tempAssignments, setTempAssignments] = useState<any[]>([])
     const [loading, setLoading] = useState(true)
     const [expandedAgent, setExpandedAgent] = useState<string | null>(null)
     const [tempAssignmentsOpen, setTempAssignmentsOpen] = useState(false)
     const [agentListSearch, setAgentListSearch] = useState("")
+    const [accountSearch, setAccountSearch] = useState("")
     const [agentSearch, setAgentSearch] = useState<Record<string, string>>({})
     const [showClosedLoans, setShowClosedLoans] = useState(false)
 
     // Create Agent
     const [createOpen, setCreateOpen] = useState(false)
     const [newUsername, setNewUsername] = useState("")
-    const [newPassword, setNewPassword] = useState("")
     const [newPin, setNewPin] = useState("")
+    const [newConfirmPin, setNewConfirmPin] = useState("")
+    const [showNewPin, setShowNewPin] = useState(false)
+    const [showNewConfirmPin, setShowNewConfirmPin] = useState(false)
     const [creating, setCreating] = useState(false)
 
     // Reassign Customer
@@ -55,9 +59,30 @@ export default function Agents() {
     const [batchReason, setBatchReason] = useState("")
     const [tempExtendDates, setTempExtendDates] = useState<Record<string, string>>({})
     const [accessUpdating, setAccessUpdating] = useState<string | null>(null)
+    const [accountUpdating, setAccountUpdating] = useState<string | null>(null)
+    const [accountDeleting, setAccountDeleting] = useState<string | null>(null)
+    const [accountDialogOpen, setAccountDialogOpen] = useState(false)
+    const [editingAccount, setEditingAccount] = useState<any>(null)
+    const [editUsername, setEditUsername] = useState("")
+    const [editPassword, setEditPassword] = useState("")
+    const [editConfirmPassword, setEditConfirmPassword] = useState("")
+    const [editPin, setEditPin] = useState("")
+    const [editConfirmPin, setEditConfirmPin] = useState("")
+    const [savingAccount, setSavingAccount] = useState(false)
+    const [showEditPassword, setShowEditPassword] = useState(false)
+    const [showEditConfirmPassword, setShowEditConfirmPassword] = useState(false)
+    const [showEditPin, setShowEditPin] = useState(false)
+    const [showEditConfirmPin, setShowEditConfirmPin] = useState(false)
 
     const token = localStorage.getItem("token")
     const headers = { Authorization: `Bearer ${token}` }
+    const currentUser = (() => {
+        try {
+            return JSON.parse(localStorage.getItem("user") || "null")
+        } catch {
+            return null
+        }
+    })()
 
     const fetchData = async () => {
         setLoading(true)
@@ -67,7 +92,9 @@ export default function Agents() {
                 axios.get(`${API_URL}/customers?limit=1000`, { headers }),
             ])
             const tempRes = await axios.get(`${API_URL}/customers/temp-reassignments`, { headers })
-            setAgents(agentsRes.data.filter((u: any) => u.role === "AGENT"))
+            const users = agentsRes.data || []
+            setAccounts(users)
+            setAgents(users.filter((u: any) => u.role === "AGENT"))
             setCustomers(customersRes.data.data || customersRes.data)
             setTempAssignments(tempRes.data || [])
         } catch (err) {
@@ -81,19 +108,24 @@ export default function Agents() {
 
     const handleCreate = async (e: React.FormEvent) => {
         e.preventDefault()
-        if (!newUsername || !newPassword) return
+        if (!newUsername || !newPin || !newConfirmPin) return
+        if (newPin !== newConfirmPin) {
+            alert("PINs do not match")
+            return
+        }
         setCreating(true)
         try {
             await axios.post(`${API_URL}/auth/register`, {
                 username: newUsername,
-                password: newPassword,
-                pin: newPin || undefined,
+                pin: newPin,
                 role: "AGENT",
             }, { headers })
             setCreateOpen(false)
             setNewUsername("")
-            setNewPassword("")
             setNewPin("")
+            setNewConfirmPin("")
+            setShowNewPin(false)
+            setShowNewConfirmPin(false)
             fetchData()
         } catch (err: any) {
             alert(err.response?.data?.error || "Failed to create agent")
@@ -222,10 +254,116 @@ export default function Agents() {
         try {
             const res = await axios.patch(`${API_URL}/auth/users/${agentId}/mobile-reassign`, { canMobileReassign }, { headers })
             setAgents(prev => prev.map((agent: any) => agent.id === agentId ? { ...agent, ...res.data } : agent))
+            setAccounts(prev => prev.map((account: any) => account.id === agentId ? { ...account, ...res.data } : account))
         } catch (err: any) {
             alert(err.response?.data?.error || "Failed to update mobile access")
         } finally {
             setAccessUpdating(null)
+        }
+    }
+
+    const openAccountEditor = (account: any) => {
+        setEditingAccount(account)
+        setEditUsername(account.username || "")
+        setEditPassword("")
+        setEditConfirmPassword("")
+        setEditPin("")
+        setEditConfirmPin("")
+        setShowEditPassword(false)
+        setShowEditConfirmPassword(false)
+        setShowEditPin(false)
+        setShowEditConfirmPin(false)
+        setAccountDialogOpen(true)
+    }
+
+    const updateAccountInState = (updated: any) => {
+        if (!updated) return
+        setAccounts(prev => prev.map((account: any) => account.id === updated.id ? { ...account, ...updated } : account))
+        setAgents(prev => prev.map((agent: any) => agent.id === updated.id ? { ...agent, ...updated } : agent))
+        if (currentUser?.id === updated.id) {
+            localStorage.setItem("user", JSON.stringify({ ...currentUser, username: updated.username, role: updated.role, canMobileReassign: updated.canMobileReassign }))
+        }
+    }
+
+    const handleSaveAccount = async () => {
+        if (!editingAccount) return
+        const username = editUsername.trim()
+        if (!username) {
+            alert("Username is required")
+            return
+        }
+        if (editingAccount.role === "AGENT") {
+            if (!editPin || !editConfirmPin) {
+                alert("Mobile PIN and confirmation are required")
+                return
+            }
+            if (editPin !== editConfirmPin) {
+                alert("PINs do not match")
+                return
+            }
+        } else {
+            if (!editPassword || !editConfirmPassword) {
+                alert("Password and confirmation are required")
+                return
+            }
+            if (editPassword !== editConfirmPassword) {
+                alert("Passwords do not match")
+                return
+            }
+        }
+        setSavingAccount(true)
+        try {
+            const payload: any = { username }
+            if (editingAccount.role === "AGENT") {
+                payload.pin = editPin
+            } else {
+                payload.password = editPassword
+            }
+            const res = await axios.patch(`${API_URL}/auth/users/${editingAccount.id}/account`, payload, { headers })
+            updateAccountInState(res.data)
+            setAccountDialogOpen(false)
+            setEditingAccount(null)
+        } catch (err: any) {
+            alert(err.response?.data?.error || "Failed to update account")
+        } finally {
+            setSavingAccount(false)
+        }
+    }
+
+    const toggleAccountBlock = async (account: any) => {
+        if (account.id === currentUser?.id) {
+            alert("You cannot block the account you are currently using")
+            return
+        }
+        setAccountUpdating(account.id)
+        try {
+            const res = await axios.patch(`${API_URL}/auth/users/${account.id}/account`, { isBlocked: !account.isBlocked }, { headers })
+            updateAccountInState(res.data)
+        } catch (err: any) {
+            alert(err.response?.data?.error || "Failed to update block status")
+        } finally {
+            setAccountUpdating(null)
+        }
+    }
+
+    const deleteAgentAccount = async (account: any) => {
+        if (account.role !== "AGENT") {
+            alert("Only agent accounts can be deleted here")
+            return
+        }
+        const confirmed = window.confirm(`Remove login for "${account.username}"?\n\nPast customers, collections, and reports will stay safely stored. If this agent has history, the account will be archived and blocked instead of physically deleted.`)
+        if (!confirmed) return
+
+        setAccountDeleting(account.id)
+        try {
+            await axios.delete(`${API_URL}/auth/users/${account.id}`, { headers })
+            setAccounts(prev => prev.filter((item: any) => item.id !== account.id))
+            setAgents(prev => prev.filter((item: any) => item.id !== account.id))
+            if (expandedAgent === account.id) setExpandedAgent(null)
+        } catch (err: any) {
+            alert(err.response?.data?.error || "Failed to delete agent")
+        } finally {
+            setAccountDeleting(null)
         }
     }
 
@@ -286,6 +424,15 @@ export default function Agents() {
         const searchTerm = agentListSearch.trim().toLowerCase()
         if (!searchTerm) return true
         return agent.username?.toLowerCase().includes(searchTerm) || agent.id?.toLowerCase().includes(searchTerm)
+    })
+    const visibleAccounts = accounts.filter((account: any) => {
+        const searchTerm = accountSearch.trim().toLowerCase()
+        if (!searchTerm) return true
+        return (
+            account.username?.toLowerCase().includes(searchTerm) ||
+            account.role?.toLowerCase().includes(searchTerm) ||
+            account.id?.toLowerCase().includes(searchTerm)
+        )
     })
     const showUnassignedRow = unassignedCustomers.length > 0 && (
         !agentListSearch.trim() || "unassigned customers".includes(agentListSearch.trim().toLowerCase())
@@ -425,19 +572,58 @@ export default function Agents() {
                     <DialogContent className="glass-panel">
                         <DialogHeader>
                             <DialogTitle>Create New Agent</DialogTitle>
+                            <DialogDescription>Agents use username and mobile PIN only.</DialogDescription>
                         </DialogHeader>
                         <form onSubmit={handleCreate} className="space-y-4">
                             <div>
                                 <Label htmlFor="username">Username</Label>
                                 <Input id="username" value={newUsername} onChange={e => setNewUsername(e.target.value)} required />
                             </div>
-                            <div>
-                                <Label htmlFor="password">Password</Label>
-                                <Input id="password" type="password" value={newPassword} onChange={e => setNewPassword(e.target.value)} required />
-                            </div>
-                            <div>
-                                <Label htmlFor="pin">PIN</Label>
-                                <Input id="pin" value={newPin} onChange={e => setNewPin(e.target.value)} maxLength={6} required />
+                            <div className="grid gap-3 sm:grid-cols-2">
+                                <div>
+                                    <Label htmlFor="pin">Mobile PIN</Label>
+                                    <div className="relative mt-1">
+                                        <Input
+                                            id="pin"
+                                            type={showNewPin ? "text" : "password"}
+                                            inputMode="numeric"
+                                            value={newPin}
+                                            onChange={e => setNewPin(e.target.value)}
+                                            maxLength={6}
+                                            required
+                                        />
+                                        <button
+                                            type="button"
+                                            aria-label={showNewPin ? "Hide PIN" : "Show PIN"}
+                                            onClick={() => setShowNewPin(prev => !prev)}
+                                            className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-900"
+                                        >
+                                            {showNewPin ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                                        </button>
+                                    </div>
+                                </div>
+                                <div>
+                                    <Label htmlFor="confirm-pin">Confirm PIN</Label>
+                                    <div className="relative mt-1">
+                                        <Input
+                                            id="confirm-pin"
+                                            type={showNewConfirmPin ? "text" : "password"}
+                                            inputMode="numeric"
+                                            value={newConfirmPin}
+                                            onChange={e => setNewConfirmPin(e.target.value)}
+                                            maxLength={6}
+                                            required
+                                        />
+                                        <button
+                                            type="button"
+                                            aria-label={showNewConfirmPin ? "Hide PIN confirmation" : "Show PIN confirmation"}
+                                            onClick={() => setShowNewConfirmPin(prev => !prev)}
+                                            className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-900"
+                                        >
+                                            {showNewConfirmPin ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                                        </button>
+                                    </div>
+                                </div>
                             </div>
                             <Button type="submit" disabled={creating} className="w-full bg-violet-600 hover:bg-violet-700">
                                 {creating ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
@@ -447,6 +633,280 @@ export default function Agents() {
                     </DialogContent>
                 </Dialog>
             </div>
+
+            <Card className="glass-panel overflow-hidden border-white/30">
+                <CardHeader className="pb-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                            <CardTitle className="flex items-center gap-2 text-lg text-slate-900">
+                                <ShieldCheck className="h-5 w-5 text-violet-600" /> Account Access
+                            </CardTitle>
+                            <p className="mt-1 text-sm text-slate-500">Admin and owner can manage login details, blocking, and mobile reassignment.</p>
+                        </div>
+                        <div className="relative w-full sm:w-[320px]">
+                            <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                            <Input
+                                placeholder="Search accounts..."
+                                className="h-10 bg-white/90 pl-9"
+                                value={accountSearch}
+                                onChange={(e) => setAccountSearch(e.target.value)}
+                            />
+                        </div>
+                    </div>
+                </CardHeader>
+                <CardContent>
+                    <div className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
+                        <div className="overflow-x-auto">
+                            <table className="w-full min-w-[1040px] table-fixed border-collapse text-sm">
+                                <colgroup>
+                                    <col className="w-[30%]" />
+                                    <col className="w-[10%]" />
+                                    <col className="w-[18%]" />
+                                    <col className="w-[12%]" />
+                                    <col className="w-[30%]" />
+                                </colgroup>
+                                <thead>
+                                    <tr className="bg-slate-50 text-slate-600">
+                                        <th className="border-b border-r border-slate-200 px-4 py-3 text-left font-semibold">Account</th>
+                                        <th className="border-b border-r border-slate-200 px-4 py-3 text-left font-semibold">Role</th>
+                                        <th className="border-b border-r border-slate-200 px-4 py-3 text-center font-semibold">Mobile Reassign</th>
+                                        <th className="border-b border-r border-slate-200 px-4 py-3 text-center font-semibold">Login Status</th>
+                                        <th className="border-b border-slate-200 px-4 py-3 text-right font-semibold">Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {visibleAccounts.map((account: any) => {
+                                        const isAgent = account.role === "AGENT"
+                                        const isCurrent = account.id === currentUser?.id
+                                        return (
+                                            <tr key={account.id} className="bg-white transition-colors hover:bg-slate-50">
+                                                <td className="border-b border-r border-slate-200 px-4 py-3">
+                                                    <div className="flex items-center gap-3">
+                                                        <div className={`flex h-9 w-9 items-center justify-center rounded-lg ${account.isBlocked ? "bg-red-50 text-red-600" : "bg-violet-50 text-violet-600"}`}>
+                                                            <UserCog className="h-4 w-4" />
+                                                        </div>
+                                                        <div className="min-w-0">
+                                                            <div className="flex items-center gap-2">
+                                                                <span className="truncate font-bold text-slate-900">{account.username}</span>
+                                                                {isCurrent && <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-bold uppercase text-blue-700">You</span>}
+                                                            </div>
+                                                            <p className="truncate text-xs text-slate-400">ID {account.id}</p>
+                                                        </div>
+                                                    </div>
+                                                </td>
+                                                <td className="border-b border-r border-slate-200 px-4 py-3">
+                                                    <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${account.role === "AGENT" ? "bg-slate-100 text-slate-600" : "bg-violet-100 text-violet-700"}`}>
+                                                        {account.role}
+                                                    </span>
+                                                </td>
+                                                <td className="border-b border-r border-slate-200 px-4 py-3 text-center">
+                                                    {isAgent ? (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => updateMobileReassignAccess(account.id, !account.canMobileReassign)}
+                                                            disabled={accessUpdating === account.id || account.isBlocked}
+                                                            className={`inline-flex min-w-[150px] items-center justify-center gap-2 rounded-full px-3 py-1.5 text-xs font-bold transition-colors ${
+                                                                account.canMobileReassign
+                                                                    ? "bg-emerald-100 text-emerald-700 hover:bg-emerald-200"
+                                                                    : "bg-slate-100 text-slate-500 hover:bg-slate-200"
+                                                            } disabled:cursor-not-allowed disabled:opacity-60`}
+                                                        >
+                                                            {accessUpdating === account.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Smartphone className="h-3.5 w-3.5" />}
+                                                            {account.canMobileReassign ? "Enabled" : "Disabled"}
+                                                        </button>
+                                                    ) : (
+                                                        <span className="rounded-full bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-700">Admin access</span>
+                                                    )}
+                                                </td>
+                                                <td className="border-b border-r border-slate-200 px-4 py-3 text-center">
+                                                    <span className={`rounded-full px-3 py-1.5 text-xs font-bold ${account.isBlocked ? "bg-red-100 text-red-700" : "bg-emerald-100 text-emerald-700"}`}>
+                                                        {account.isBlocked ? "Blocked" : "Active"}
+                                                    </span>
+                                                </td>
+                                                <td className="border-b border-slate-200 px-4 py-3">
+                                                    <div className="grid grid-cols-[112px_78px_82px] justify-end gap-2">
+                                                        <Button
+                                                            variant="outline"
+                                                            size="sm"
+                                                            className="h-9 w-full justify-center bg-white"
+                                                            onClick={() => openAccountEditor(account)}
+                                                        >
+                                                            <KeyRound className="mr-1 h-3.5 w-3.5" /> Edit
+                                                        </Button>
+                                                        <Button
+                                                            variant="ghost"
+                                                            size="sm"
+                                                            disabled={accountUpdating === account.id || isCurrent}
+                                                            onClick={() => toggleAccountBlock(account)}
+                                                            className={`h-9 w-full justify-center border border-transparent ${account.isBlocked ? "text-emerald-700 hover:border-emerald-200 hover:bg-emerald-50 hover:text-emerald-800" : "text-red-600 hover:border-red-200 hover:bg-red-50 hover:text-red-700"} disabled:cursor-not-allowed disabled:opacity-50`}
+                                                        >
+                                                            {accountUpdating === account.id ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Ban className="mr-1 h-3.5 w-3.5" />}
+                                                            {account.isBlocked ? "Unblock" : "Block"}
+                                                        </Button>
+                                                        {isAgent && (
+                                                            <Button
+                                                                variant="ghost"
+                                                                size="sm"
+                                                                disabled={accountDeleting === account.id}
+                                                                onClick={() => deleteAgentAccount(account)}
+                                                                className="h-9 w-full justify-center border border-transparent text-red-700 hover:border-red-200 hover:bg-red-50 hover:text-red-800 disabled:cursor-not-allowed disabled:opacity-50"
+                                                            >
+                                                                {accountDeleting === account.id ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Trash2 className="mr-1 h-3.5 w-3.5" />}
+                                                                Delete
+                                                            </Button>
+                                                        )}
+                                                        {!isAgent && (
+                                                            <span className="h-9" aria-hidden="true" />
+                                                        )}
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        )
+                                    })}
+                                    {visibleAccounts.length === 0 && (
+                                        <tr>
+                                            <td colSpan={5} className="px-4 py-8 text-center text-sm text-slate-400">No accounts found</td>
+                                        </tr>
+                                    )}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </CardContent>
+            </Card>
+
+            <Dialog open={accountDialogOpen} onOpenChange={setAccountDialogOpen}>
+                <DialogContent className="max-w-xl border border-slate-200 bg-white p-0 text-slate-950 shadow-2xl">
+                    <DialogHeader>
+                        <div className="px-6 pt-6">
+                            <DialogTitle className="text-xl font-bold text-slate-950">Edit Login</DialogTitle>
+                        </div>
+                        <DialogDescription className="px-6 text-sm font-medium leading-6 text-slate-600">
+                            {editingAccount?.role === "AGENT"
+                                ? "Update the real agent login. Agents use username and mobile PIN only."
+                                : "Update the real admin login. Username, password, and confirmation are required."
+                            }
+                        </DialogDescription>
+                    </DialogHeader>
+                    <div className="space-y-5 px-6">
+                        <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
+                            <p className="text-sm font-bold text-slate-900">{editingAccount?.username}</p>
+                            <p className="text-xs font-semibold text-slate-500">{editingAccount?.role} account</p>
+                        </div>
+                        <div className="space-y-2">
+                            <Label htmlFor="edit-username" className="font-semibold text-slate-800">Username</Label>
+                            <Input id="edit-username" className="h-11 bg-white text-slate-950" value={editUsername} onChange={e => setEditUsername(e.target.value)} required />
+                        </div>
+                        {editingAccount?.role !== "AGENT" && (
+                            <div className="grid gap-3 sm:grid-cols-2">
+                                <div className="space-y-2">
+                                    <Label htmlFor="edit-password" className="font-semibold text-slate-800">New Password</Label>
+                                    <div className="relative">
+                                        <Input
+                                            id="edit-password"
+                                            className="h-11 bg-white pr-10 text-slate-950"
+                                            type={showEditPassword ? "text" : "password"}
+                                            value={editPassword}
+                                            onChange={e => setEditPassword(e.target.value)}
+                                            placeholder="Enter password"
+                                            required
+                                        />
+                                        <button
+                                            type="button"
+                                            aria-label={showEditPassword ? "Hide password" : "Show password"}
+                                            onClick={() => setShowEditPassword(prev => !prev)}
+                                            className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-900"
+                                        >
+                                            {showEditPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                                        </button>
+                                    </div>
+                                </div>
+                                <div className="space-y-2">
+                                    <Label htmlFor="edit-confirm-password" className="font-semibold text-slate-800">Confirm Password</Label>
+                                    <div className="relative">
+                                        <Input
+                                            id="edit-confirm-password"
+                                            className="h-11 bg-white pr-10 text-slate-950"
+                                            type={showEditConfirmPassword ? "text" : "password"}
+                                            value={editConfirmPassword}
+                                            onChange={e => setEditConfirmPassword(e.target.value)}
+                                            placeholder="Confirm password"
+                                            required
+                                        />
+                                        <button
+                                            type="button"
+                                            aria-label={showEditConfirmPassword ? "Hide password confirmation" : "Show password confirmation"}
+                                            onClick={() => setShowEditConfirmPassword(prev => !prev)}
+                                            className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-900"
+                                        >
+                                            {showEditConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                        {editingAccount?.role === "AGENT" && (
+                            <div className="grid gap-3 sm:grid-cols-2">
+                                <div className="space-y-2">
+                                    <Label htmlFor="edit-pin" className="font-semibold text-slate-800">New Mobile PIN</Label>
+                                    <div className="relative">
+                                        <Input
+                                            id="edit-pin"
+                                            className="h-11 bg-white pr-10 text-slate-950"
+                                            type={showEditPin ? "text" : "password"}
+                                            inputMode="numeric"
+                                            maxLength={6}
+                                            value={editPin}
+                                            onChange={e => setEditPin(e.target.value)}
+                                            placeholder="4 to 6 digits"
+                                            required
+                                        />
+                                        <button
+                                            type="button"
+                                            aria-label={showEditPin ? "Hide PIN" : "Show PIN"}
+                                            onClick={() => setShowEditPin(prev => !prev)}
+                                            className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-900"
+                                        >
+                                            {showEditPin ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                                        </button>
+                                    </div>
+                                </div>
+                                <div className="space-y-2">
+                                    <Label htmlFor="edit-confirm-pin" className="font-semibold text-slate-800">Confirm Mobile PIN</Label>
+                                    <div className="relative">
+                                        <Input
+                                            id="edit-confirm-pin"
+                                            className="h-11 bg-white pr-10 text-slate-950"
+                                            type={showEditConfirmPin ? "text" : "password"}
+                                            inputMode="numeric"
+                                            maxLength={6}
+                                            value={editConfirmPin}
+                                            onChange={e => setEditConfirmPin(e.target.value)}
+                                            placeholder="Confirm PIN"
+                                            required
+                                        />
+                                        <button
+                                            type="button"
+                                            aria-label={showEditConfirmPin ? "Hide PIN confirmation" : "Show PIN confirmation"}
+                                            onClick={() => setShowEditConfirmPin(prev => !prev)}
+                                            className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-900"
+                                        >
+                                            {showEditConfirmPin ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                    <DialogFooter className="border-t border-slate-100 bg-slate-50 px-6 py-4">
+                        <Button variant="outline" onClick={() => setAccountDialogOpen(false)} disabled={savingAccount} className="bg-white">Cancel</Button>
+                        <Button onClick={handleSaveAccount} disabled={savingAccount} className="bg-violet-600 text-white hover:bg-violet-700">
+                            {savingAccount ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
+                            Save Login
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
 
             {selectedCustomers.length > 0 && (
                 <div className="flex flex-wrap items-center gap-4 rounded-xl border border-violet-200 bg-gradient-to-r from-violet-50 to-purple-50 px-5 py-3 shadow-sm animate-in fade-in zoom-in-95 duration-200">
@@ -471,7 +931,7 @@ export default function Agents() {
                             <option value="">Assign to Agent...</option>
                             <option value="UNASSIGN">Remove Agent (Unassign)</option>
                             {agents.map(a => (
-                                <option key={a.id} value={a.id}>{a.username}</option>
+                                <option key={a.id} value={a.id} disabled={a.isBlocked}>{a.username}{a.isBlocked ? " (blocked)" : ""}</option>
                             ))}
                         </select>
                         {batchAssignmentMode === "TEMPORARY" && (
@@ -668,11 +1128,14 @@ export default function Agents() {
                                                                     e.stopPropagation()
                                                                     updateMobileReassignAccess(agent.id, !agent.canMobileReassign)
                                                                 }}
-                                                                disabled={accessUpdating === agent.id}
-                                                                className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors ${agent.canMobileReassign ? "bg-emerald-100 text-emerald-700" : "bg-slate-100 text-slate-500 hover:bg-slate-200"}`}
+                                                                disabled={accessUpdating === agent.id || agent.isBlocked}
+                                                                className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${agent.canMobileReassign ? "bg-emerald-100 text-emerald-700" : "bg-slate-100 text-slate-500 hover:bg-slate-200"}`}
                                                             >
                                                                 {accessUpdating === agent.id ? "Saving" : agent.canMobileReassign ? "Mobile reassign on" : "Mobile reassign off"}
                                                             </button>
+                                                            {agent.isBlocked && (
+                                                                <span className="rounded-full bg-red-100 px-2.5 py-1 text-[11px] font-bold text-red-700">Blocked</span>
+                                                            )}
                                                         </div>
                                                     </td>
                                                     <td className="border-b border-r border-slate-200 px-4 py-3 text-right font-semibold text-slate-800">{rawAgentCustomers.length}</td>
@@ -1040,8 +1503,8 @@ export default function Agents() {
                                         : a.id !== reassignCustomer?.agentId
                                     )
                                     .map(a => (
-                                        <option key={a.id} value={a.id}>
-                                            {a.username} ({customers.filter((c: any) => c.agentId === a.id).length} customers)
+                                        <option key={a.id} value={a.id} disabled={a.isBlocked}>
+                                            {a.username} ({customers.filter((c: any) => c.agentId === a.id).length} customers){a.isBlocked ? " - blocked" : ""}
                                         </option>
                                     ))
                                 }

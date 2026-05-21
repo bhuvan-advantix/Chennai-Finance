@@ -50,7 +50,7 @@ export default function ReassignScreen() {
 
             const me = meRes.data;
             const canAccess = Boolean(me?.canMobileReassign || me?.role === "ADMIN" || me?.role === "OWNER");
-            const agentList = (agentsRes.data || []).filter((agent: any) => agent.role === "AGENT");
+            const agentList = (agentsRes.data || []).filter((agent: any) => agent.role === "AGENT" && !agent.isBlocked);
             const customerList = customersRes.data?.data || customersRes.data || [];
 
             setAllowed(canAccess);

@@ -27,8 +27,8 @@ export default function Login() {
             // Trigger a storage event or just navigate, Layout will check token
             navigate("/")
             window.location.reload() // Simple way to reset app state for now
-        } catch (e) {
-            setError("Invalid credentials")
+        } catch (e: any) {
+            setError(e.response?.data?.error || "Invalid credentials")
         } finally {
             setLoading(false)
         }

@@ -27,6 +27,28 @@ async function canUseMobileReassign(req: AuthRequest): Promise<boolean> {
     return getMobileReassignAccess(req.user.id);
 }
 
+async function isAvailableAgent(agentId: string): Promise<boolean> {
+    try {
+        const rows = await prisma.$queryRawUnsafe<Array<{ id: string }>>(
+            'SELECT id FROM "User" WHERE id = $1 AND role = $2 AND "isBlocked" = false AND "isDeleted" = false',
+            agentId,
+            'AGENT'
+        );
+        return rows.length > 0;
+    } catch (error: any) {
+        const message = String(error?.message || '');
+        if (!(error?.code === '42703' || message.includes('isBlocked') || message.includes('isDeleted'))) {
+            throw error;
+        }
+        const rows = await prisma.$queryRawUnsafe<Array<{ id: string }>>(
+            'SELECT id FROM "User" WHERE id = $1 AND role = $2',
+            agentId,
+            'AGENT'
+        );
+        return rows.length > 0;
+    }
+}
+
 async function addEffectiveAgents(customers: any[], effectiveDate?: string) {
     if (!effectiveDate || customers.length === 0) return customers;
 
@@ -337,6 +359,11 @@ router.put('/:id/reassign', authMiddleware, async (req: AuthRequest, res: Respon
         return;
     }
 
+    if (agentId && !(await isAvailableAgent(agentId))) {
+        res.status(400).json({ error: 'Select an active, unblocked agent' });
+        return;
+    }
+
     const customer = await prisma.$transaction(async (tx) => {
         await (tx as any).agentAssignmentHistory.create({
             data: {
@@ -395,12 +422,8 @@ router.post('/:id/temp-reassign', authMiddleware, async (req: AuthRequest, res: 
         }
     }
 
-    const temporaryAgent = await prisma.user.findFirst({
-        where: { id: temporaryAgentId, role: 'AGENT' },
-        select: { id: true }
-    });
-    if (!temporaryAgent) {
-        res.status(400).json({ error: 'Temporary agent is invalid' });
+    if (!(await isAvailableAgent(temporaryAgentId))) {
+        res.status(400).json({ error: 'Temporary agent must be active and unblocked' });
         return;
     }
 
