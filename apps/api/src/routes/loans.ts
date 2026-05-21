@@ -183,6 +183,8 @@ router.get('/', authMiddleware, async (req: AuthRequest, res: Response): Promise
     // INACTIVE loans are excluded from all month views.
     // Each loan's endDate controls visibility: a CLOSED loan with endDate=2025-10-31
     // appears in Oct (endDate >= Oct 1) but NOT in Nov (endDate < Nov 1).
+    // Later collections on an already-closed loan must not bring it back into
+    // future carry-forward totals after a category move or historical correction.
     const activeMonth = (month || collectionMonth) as string | undefined;
     if (activeMonth) {
         const [year, mon] = activeMonth.split('-').map(Number);
@@ -205,10 +207,6 @@ router.get('/', authMiddleware, async (req: AuthRequest, res: Response): Promise
                 { status: 'CLOSED', endDate: { gte: start } },
                 // CLOSED loans with no endDate (rare edge case)
                 { status: 'CLOSED', endDate: null },
-                // CLOSED loans that received a payment IN this month — catches late payers
-                // who paid past their endDate, and early payers who closed before endDate.
-                // The actual collection date (not endDate) determines which month they close in.
-                { status: 'CLOSED', collections: { some: { collectedAt: { gte: start, lt: end } } } },
             ];
         }
     }

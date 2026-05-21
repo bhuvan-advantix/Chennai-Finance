@@ -846,24 +846,28 @@ export default function Loans({ initialStatusFilter = 'ALL' }: LoansProps = {}) 
     })
 
     // When a month is selected, "Closed" means the loan was actually CLOSED during that month.
-    // We determine this by the last payment date, not endDate:
-    //   - If endDate falls in this month → closed on schedule, count as closed this month
-    //   - If endDate is BEFORE this month → loan was late, but backend included it because
-    //     it has a collection payment in this month → count as closed this month
-    //   - If endDate is AFTER this month end → loan was still active in this month (not closed yet)
+    // We determine this from endDate:
+    //   - If endDate falls in this month, count as closed this month
+    //   - If endDate is before this month, it belongs to an earlier carry-forward period
+    //   - If endDate is after this month end, loan was still active in this month
     const isClosedInSelectedMonth = (loan: any): boolean => {
         if (loan.status !== 'CLOSED') return false
         if (!monthFilter) return true // no month filter: just use DB status
         const [yr, mn] = monthFilter.split('-').map(Number)
+        const start = new Date(yr, mn - 1, 1)
         const end = new Date(yr, mn, 1)
-        if (!loan.endDate) return true // no endDate — backend included it via collection match
+        if (!loan.endDate) return true // no endDate means closed, but no exact close month
         const d = new Date(loan.endDate)
-        // endDate is after this month's end: loan closes in a future month, not this one
-        if (d >= end) return false
-        // endDate falls in or before this month: closed in this month (on-time, early, or late payer)
-        return true
+        return d >= start && d < end
     }
-    const isActiveInSelectedMonth = (loan: any): boolean => !isClosedInSelectedMonth(loan)
+    const isActiveInSelectedMonth = (loan: any): boolean => {
+        if (loan.status !== 'CLOSED') return true
+        if (!monthFilter) return false
+        if (!loan.endDate) return false
+        const [yr, mn] = monthFilter.split('-').map(Number)
+        const end = new Date(yr, mn, 1)
+        return new Date(loan.endDate) >= end
+    }
 
     const statusCounts = {
         all: baseFilteredLoans.length,

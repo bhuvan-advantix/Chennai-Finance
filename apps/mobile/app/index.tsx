@@ -56,6 +56,8 @@ export default function LoginScreen() {
         } catch (error: any) {
             if (error.code === 'ECONNABORTED' || error.message?.includes('timeout')) {
                 Alert.alert("Connection Timeout", "Cannot reach the server. Check your internet connection and try again.");
+            } else if (error.response?.status === 403) {
+                Alert.alert("Account Blocked", error.response?.data?.error || "Contact admin to restore access.");
             } else if (error.response?.status === 401) {
                 Alert.alert("Login Failed", "Invalid Username or PIN. Please check and try again.");
             } else {

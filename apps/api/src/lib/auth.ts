@@ -30,6 +30,21 @@ export const verifyToken = (token: string): { userId: string; role: string } | n
     }
 };
 
+async function isUserDisabled(userId: string): Promise<boolean> {
+    try {
+        const rows = await prisma.$queryRawUnsafe<Array<{ isBlocked: boolean; isDeleted: boolean }>>(
+            'SELECT "isBlocked", "isDeleted" FROM "User" WHERE id = $1',
+            userId
+        );
+        return Boolean(rows[0]?.isBlocked || rows[0]?.isDeleted);
+    } catch (error: any) {
+        if (error?.code === '42703' || String(error?.message || '').includes('isBlocked') || String(error?.message || '').includes('isDeleted')) {
+            return false;
+        }
+        throw error;
+    }
+}
+
 export const authMiddleware = async (
     req: AuthRequest,
     res: Response,
@@ -54,6 +69,11 @@ export const authMiddleware = async (
 
     if (!user) {
         res.status(401).json({ error: 'User not found' });
+        return;
+    }
+
+    if (await isUserDisabled(decoded.userId)) {
+        res.status(403).json({ error: 'Account blocked. Contact admin.' });
         return;
     }
 
